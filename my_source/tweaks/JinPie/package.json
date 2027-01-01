@@ -1,0 +1,98 @@
+{
+  "id": "com.jinpie.radial",
+  "name": "JinPie",
+  "version": "1.0.0",
+  "author": "s86419549-ui",
+  "section": "Launcher",
+  "description": "AutoHotPie-style edge-triggered radial pie launcher with 4/6/8 slices, 2-level sub-pies, dynamic app icons, and quick app picker.",
+  "prefs": [
+    {
+      "key": "enabled",
+      "title": "Enable JinPie",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "sliceCount",
+      "title": "Slice count",
+      "kind": "choice",
+      "default": "8",
+      "options": ["4", "6", "8"]
+    },
+    {
+      "key": "edgeSide",
+      "title": "Trigger edge",
+      "kind": "choice",
+      "default": "Right",
+      "options": ["Right", "Left"]
+    },
+    {
+      "key": "handleYPercent",
+      "title": "Trigger vertical position (%)",
+      "kind": "slider",
+      "default": 52,
+      "min": 20,
+      "max": 80,
+      "step": 2
+    },
+    {
+      "key": "accentColor",
+      "title": "Accent color",
+      "kind": "choice",
+      "default": "Cyan",
+      "options": ["Cyan", "Orange", "Purple", "Emerald"]
+    },
+    {
+      "key": "slice1",
+      "title": "Slice 1 (Top)",
+      "kind": "text",
+      "default": "com.apple.mobilesafari"
+    },
+    {
+      "key": "slice2",
+      "title": "Slice 2",
+      "kind": "text",
+      "default": "com.apple.MobileSMS"
+    },
+    {
+      "key": "slice3",
+      "title": "Slice 3",
+      "kind": "text",
+      "default": "com.apple.camera"
+    },
+    {
+      "key": "slice4",
+      "title": "Slice 4",
+      "kind": "text",
+      "default": "sub:tools"
+    },
+    {
+      "key": "slice5",
+      "title": "Slice 5",
+      "kind": "text",
+      "default": "com.apple.Preferences"
+    },
+    {
+      "key": "slice6",
+      "title": "Slice 6",
+      "kind": "text",
+      "default": "sub:media"
+    },
+    {
+      "key": "slice7",
+      "title": "Slice 7",
+      "kind": "text",
+      "default": "com.apple.mobilephone"
+    },
+    {
+      "key": "slice8",
+      "title": "Slice 8",
+      "kind": "text",
+      "default": "com.apple.Maps"
+    },
+    {
+      "kind": "note",
+      "title": "Slices accept bundle IDs, sub:tools, sub:media, action:flashlight, action:screenshot, or action:lock. Hold the edge pill (0.55s) to open the Quick App Picker."
+    }
+  ]
+}

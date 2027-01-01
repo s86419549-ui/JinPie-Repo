@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JinPie Source — JinSB Repository</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b101b;
+      --card: #121a2b;
+      --border: rgba(56, 189, 248, 0.25);
+      --accent: #22d3ee;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #13213a 0%, var(--bg) 55%);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 560px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+    }
+    h1 { margin: 0; font-size: 24px; }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    .url-box {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      background: #0a0f1a;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin: 18px 0;
+    }
+    code {
+      flex: 1;
+      color: var(--accent);
+      font-size: 13px;
+      word-break: break-all;
+    }
+    button {
+      background: var(--accent);
+      color: #06131c;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    ul {
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.7;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .links {
+      display: flex;
+      gap: 16px;
+      margin-top: 20px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="header">
+      <img class="icon" src="icon.png" alt="JinPie Source icon">
+      <div>
+        <h1>JinPie Source</h1>
+        <p class="sub">AutoHotPie-style radial pie launcher for iOS 27 JinSB</p>
+      </div>
+    </div>
+    <p>Add this URL in <strong>JinSB &rarr; Sources &rarr; Add Source</strong>:</p>
+    <div class="url-box">
+      <code id="repo-url">https://s86419549-ui.github.io/JinPie-Repo/</code>
+      <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('repo-url').textContent); this.textContent='Copied';">Copy</button>
+    </div>
+    <ul>
+      <li><strong>JinPie</strong> (<code>com.jinpie.radial</code>) &mdash; 4 / 6 / 8 slice edge-triggered radial launcher</li>
+      <li>2-level sub-pies (<code>sub:tools</code>, <code>sub:media</code>) &amp; quick actions</li>
+      <li>Dynamic app icons &amp; Long-press Quick App Picker</li>
+      <li>Configurable via JinSB Tweaks settings (edge side, position, slices, accent color)</li>
+    </ul>
+    <div class="links">
+      <a href="repo.json">repo.json</a>
+      <a href="packages/com.jinpie.radial-1.0.0.json">package manifest</a>
+      <a href="https://github.com/s86419549-ui/JinPie-Repo">GitHub Repository</a>
+    </div>
+  </main>
+</body>
+</html>

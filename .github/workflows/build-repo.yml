@@ -1,0 +1,62 @@
+name: Build & Verify JinSB Repo
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "my_source/**"
+      - ".github/workflows/build-repo.yml"
+  pull_request:
+    paths:
+      - "my_source/**"
+      - ".github/workflows/build-repo.yml"
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate JSON and JavaScript syntax
+        run: |
+          python3 -m json.tool my_source/source.json > /dev/null
+          python3 -m json.tool my_source/tweaks/JinPie/package.json > /dev/null
+          node --check my_source/tweaks/JinPie/tweak.js
+
+      - name: Fetch official make_source.py from 34306/jinsb
+        run: |
+          mkdir -p /tmp/jinsb-tools
+          curl -fsSL https://raw.githubusercontent.com/34306/jinsb/main/tools/make_source.py -o /tmp/jinsb-tools/make_source.py
+
+      - name: Build into temporary directory and verify SHA-256
+        run: |
+          python3 /tmp/jinsb-tools/make_source.py my_source -o /tmp/jinsb-out
+          python3 - <<'PY'
+          import hashlib, json, os
+
+          repo = json.load(open("/tmp/jinsb-out/repo.json", encoding="utf-8"))
+          assert repo["packages"], "No packages built"
+          for pkg in repo["packages"]:
+              built_path = os.path.join("/tmp/jinsb-out", pkg["file"])
+              raw = open(built_path, "rb").read()
+              digest = hashlib.sha256(raw).hexdigest()
+              assert digest == pkg["sha256"], f"SHA-256 mismatch for {pkg['id']}"
+              docs_path = os.path.join("docs", pkg["file"])
+              if os.path.isfile(docs_path):
+                  docs_raw = open(docs_path, "rb").read()
+                  assert docs_raw == raw, f"{docs_path} is out of sync with my_source; rerun make_source.py"
+          print("Build and SHA-256 verification passed.")
+          PY

@@ -1,0 +1,18 @@
+{
+ "name": "JinPie Source",
+ "description": "AutoHotPie-style radial pie launcher for iOS 27 JinSB.",
+ "packages": [
+  {
+   "id": "com.jinpie.radial",
+   "name": "JinPie",
+   "version": "1.0.0",
+   "author": "s86419549-ui",
+   "description": "AutoHotPie-style edge-triggered radial pie launcher with 4/6/8 slices, 2-level sub-pies, dynamic app icons, and quick app picker.",
+   "section": "Launcher",
+   "file": "packages/com.jinpie.radial-1.0.0.json",
+   "sha256": "ee47f51835469e35649eae9ebddb382183e0b2573273c35b5aaae6698fc690c4",
+   "icon": "icons/com.jinpie.radial.png"
+  }
+ ],
+ "icon": "icon.png"
+}
