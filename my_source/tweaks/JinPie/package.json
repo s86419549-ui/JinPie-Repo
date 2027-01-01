@@ -1,16 +1,23 @@
 {
   "id": "com.jinpie.radial",
   "name": "JinPie",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "s86419549-ui",
   "section": "Launcher",
-  "description": "AutoHotPie-style edge-triggered radial pie launcher with 4/6/8 slices, 2-level sub-pies, dynamic app icons, and quick app picker.",
+  "description": "AutoHotPie-style radial pie launcher with FloatingButton/WideEdge trigger, tap-to-open + flick hybrid control, ultra-low-RPC caching, 4 nested sub-pies, hover auto-expand, and quick app picker.",
   "prefs": [
     {
       "key": "enabled",
       "title": "Enable JinPie",
       "kind": "switch",
       "default": true
+    },
+    {
+      "key": "triggerStyle",
+      "title": "Trigger style",
+      "kind": "choice",
+      "default": "FloatingButton",
+      "options": ["FloatingButton", "WideEdge"]
     },
     {
       "key": "sliceCount",
@@ -52,7 +59,7 @@
       "key": "slice2",
       "title": "Slice 2",
       "kind": "text",
-      "default": "com.apple.MobileSMS"
+      "default": "sub:social"
     },
     {
       "key": "slice3",
@@ -70,7 +77,7 @@
       "key": "slice5",
       "title": "Slice 5",
       "kind": "text",
-      "default": "com.apple.Preferences"
+      "default": "sub:system"
     },
     {
       "key": "slice6",
@@ -92,7 +99,7 @@
     },
     {
       "kind": "note",
-      "title": "Slices accept bundle IDs, sub:tools, sub:media, action:flashlight, action:screenshot, or action:lock. Hold the edge pill (0.55s) to open the Quick App Picker."
+      "title": "Tap trigger (<0.35s) to pin pie open, drag to flick-launch, or hold 0.65s for Quick App Picker. Hover a sub-pie slice 0.35s during drag to auto-expand. Supported: bundle IDs, sub:tools, sub:media, sub:social, sub:system, action:flashlight, action:screenshot, action:lock."
     }
   ]
 }
