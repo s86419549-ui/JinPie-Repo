@@ -1,7 +1,7 @@
 {
   "id": "com.jinpie.radial",
   "name": "JinPie",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "s86419549-ui",
   "section": "Launcher",
   "description": "AutoHotPie-style edge-triggered radial pie launcher with 4/6/8 slices, 2-level sub-pies, dynamic app icons, and quick app picker.",

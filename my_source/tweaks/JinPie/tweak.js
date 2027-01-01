@@ -697,6 +697,16 @@
     return fallback;
   }
 
+  function getBlurContentView(v) {
+    try {
+      if (v && v.respondsToSelector_("contentView")) {
+        const cv = v.contentView();
+        if (cv) return cv;
+      }
+    } catch (_) {}
+    return v;
+  }
+
   function makeLabel(frame, text, fontSize, bold, color, align) {
     const l = cls("UILabel").alloc().initWithFrame_(frame);
     l.setText_(String(text || ""));
@@ -950,8 +960,25 @@
     pieHubTitle = hubTitle;
     pieHubSub = hubSub;
     pieNodes = nodes;
+  }
 
-    buildPickerCard(stage);
+  function ensurePieWindow() {
+    if (pieWin && pieStage && pieContainer) return true;
+    const scene = currentScene || findActiveWindowScene();
+    if (!scene) return false;
+    currentScene = scene;
+    buildPieWindow(scene);
+    layoutPieStage();
+    safeLog("step: pie window ready");
+    return !!(pieWin && pieStage && pieContainer);
+  }
+
+  function ensurePickerCard() {
+    if (!ensurePieWindow()) return false;
+    if (pickerCard) return true;
+    buildPickerCard(pieStage);
+    safeLog("step: picker ready");
+    return !!pickerCard;
   }
 
   function layoutPieStage() {
@@ -1180,7 +1207,7 @@
   }
 
   function openPie(subKey, anchorX, anchorY, interactive) {
-    if (!pieWin) return;
+    if (!ensurePieWindow()) return;
     const cfg = getConfig();
     layoutPieStage();
 
@@ -1242,6 +1269,7 @@
     const cw = 300;
     const ch = 420;
     const card = ensureBlurView([0, 0, cw, ch], 24);
+    const cardBody = getBlurContentView(card);
     card.setCenter_([currentScreenW / 2, currentScreenH / 2]);
     card.setHidden_(true);
     card.layer().setBorderWidth_(1.5);
@@ -1253,17 +1281,17 @@
     const tint = cls("UIView").alloc().initWithFrame_([0, 0, cw, ch]);
     tint.setBackgroundColor_(makeDarkColor(0.55));
     tint.setUserInteractionEnabled_(false);
-    card.addSubview_(tint);
+    cardBody.addSubview_(tint);
 
     pickerTitleLabel = makeLabel([18, 14, 180, 26], "Quick App Picker", 17, true, makeWhiteColor(0.98), 0);
-    card.addSubview_(pickerTitleLabel);
+    cardBody.addSubview_(pickerTitleLabel);
 
     pickerCloseRect = [cw - 48, 12, 34, 30];
     const closeBtn = makeLabel(pickerCloseRect, "✕", 16, true, makeWhiteColor(0.9), 1);
     closeBtn.setBackgroundColor_(makeWhiteColor(0.14));
     closeBtn.layer().setCornerRadius_(15);
     closeBtn.setClipsToBounds_(true);
-    card.addSubview_(closeBtn);
+    cardBody.addSubview_(closeBtn);
 
     // Mode toggle + Target slice pill.
     pickerModeRect = [16, 48, 134, 30];
@@ -1271,14 +1299,14 @@
     pickerModeLabel.setBackgroundColor_(makeColor(0.13, 0.83, 0.93, 0.42));
     pickerModeLabel.layer().setCornerRadius_(10);
     pickerModeLabel.setClipsToBounds_(true);
-    card.addSubview_(pickerModeLabel);
+    cardBody.addSubview_(pickerModeLabel);
 
     pickerSlotRect = [158, 48, 126, 30];
     pickerSlotLabel = makeLabel(pickerSlotRect, "Slice: #1", 12, true, makeWhiteColor(0.95), 1);
     pickerSlotLabel.setBackgroundColor_(makeWhiteColor(0.12));
     pickerSlotLabel.layer().setCornerRadius_(10);
     pickerSlotLabel.setClipsToBounds_(true);
-    card.addSubview_(pickerSlotLabel);
+    cardBody.addSubview_(pickerSlotLabel);
 
     // 3 x 4 app grid (12 per page).
     pickerTiles = [];
@@ -1305,7 +1333,7 @@
       tile.layer().setCornerRadius_(12);
       tile.setClipsToBounds_(true);
       tile.setUserInteractionEnabled_(false);
-      card.addSubview_(tile);
+      cardBody.addSubview_(tile);
 
       const iconV = cls("UIImageView").alloc().initWithFrame_([(tileW - 34) / 2, 6, 34, 34]);
       iconV.setContentMode_(2);
@@ -1331,17 +1359,17 @@
     prevBtn.setBackgroundColor_(makeWhiteColor(0.12));
     prevBtn.layer().setCornerRadius_(10);
     prevBtn.setClipsToBounds_(true);
-    card.addSubview_(prevBtn);
+    cardBody.addSubview_(prevBtn);
 
     pickerPageLabel = makeLabel([96, ch - 42, 108, 30], "1 / 1", 12, false, makeWhiteColor(0.75), 1);
-    card.addSubview_(pickerPageLabel);
+    cardBody.addSubview_(pickerPageLabel);
 
     pickerNextRect = [cw - 88, ch - 42, 72, 30];
     const nextBtn = makeLabel(pickerNextRect, "Next ›", 12, true, makeWhiteColor(0.95), 1);
     nextBtn.setBackgroundColor_(makeWhiteColor(0.12));
     nextBtn.layer().setCornerRadius_(10);
     nextBtn.setClipsToBounds_(true);
-    card.addSubview_(nextBtn);
+    cardBody.addSubview_(nextBtn);
 
     pickerCard = card;
   }
@@ -1390,7 +1418,7 @@
   }
 
   function openPicker() {
-    if (!pieWin || !pickerCard) return;
+    if (!ensurePickerCard()) return;
     layoutPieStage();
     mode = "picker";
     currentSubKey = null;
@@ -1497,6 +1525,7 @@
     if (!cfg.enabled) return;
 
     if (tag === TAG_STRIP_TOUCH) {
+      ensurePieWindow();
       const pt = getTouchInStage(event);
       const isLeft = cfg.edgeSide === "Left";
       const sx = pt ? pt[0] : (isLeft ? 16 : currentScreenW - 16);
@@ -1676,13 +1705,13 @@
         if (reason === "boot") safeLog("waiting for active SpringBoard windowScene");
         return;
       }
-      if (!stripWin || !pieWin) {
+      if (!stripWin) {
         buildStripWindow(scene);
-        buildPieWindow(scene);
+        safeLog("step: strip ready");
       } else if (currentScene !== scene) {
         try {
           stripWin.setWindowScene_(scene);
-          pieWin.setWindowScene_(scene);
+          if (pieWin) pieWin.setWindowScene_(scene);
           currentScene = scene;
         } catch (_) {}
       }
@@ -1699,9 +1728,11 @@
 
   function bootstrap() {
     try {
-      safeLog("JinPie loading on", device.model, "iOS", device.system);
+      safeLog("JinPie v1.0.1 loading on", device.model, "iOS", device.system);
       cleanupExistingWindows();
+      safeLog("step: cleanup done");
       installTouchHooks();
+      safeLog("step: hooks ready");
       refreshOverlay("boot");
 
       onPrefs(function () {
@@ -1739,7 +1770,7 @@
         } catch (_) {}
       });
 
-      safeLog("JinPie loaded");
+      safeLog("JinPie v1.0.1 ready");
     } catch (e) {
       safeLog("bootstrap error:", e);
     }
