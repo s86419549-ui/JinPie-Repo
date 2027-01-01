@@ -13,7 +13,7 @@
   // 1. Constants, Config & Cached Palette
   // =========================================================================
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.2.0";
 
   const TAG_STRIP_WIN = 4870145;
   const TAG_PIE_WIN = 4870146;
@@ -40,7 +40,7 @@
   const LONG_PRESS_SEC = 0.65;
   const HOVER_SUB_SEC = 0.35;
   const DRAG_MOVE_LIMIT = 14;
-  const MOVE_THROTTLE_MS = 20;
+  const MOVE_THROTTLE_MS = 50;
   const MAX_SLICES = 8;
 
   // Reusable CGAffineTransform arrays (zero per-move allocations).
@@ -196,6 +196,8 @@
   let lastHubSub = "";
   let lastHubIsAccent = false;
   let lastPieInteractive = null;
+  let pieStageLaidOut = false;
+  let lastHapticTime = 0;
 
   // Quick App Picker UI references (lazy).
   let pickerCard = null;
@@ -1033,7 +1035,11 @@
     container.setClipsToBounds_(false);
     stage.addSubview_(container);
 
-    const backdrop = ensureBlurView([0, 0, dim, dim], pieOuterR);
+    const backdrop = cls("UIView").alloc().initWithFrame_([0, 0, dim, dim]);
+    backdrop.setBackgroundColor_(cachedColors.dark92);
+    backdrop.setUserInteractionEnabled_(false);
+    backdrop.layer().setCornerRadius_(pieOuterR);
+    backdrop.setClipsToBounds_(true);
     container.addSubview_(backdrop);
 
     const ringBorder = cls("UIView").alloc().initWithFrame_([0, 0, dim, dim]);
@@ -1191,8 +1197,10 @@
     return !!pickerCard;
   }
 
-  function layoutPieStage() {
+  function layoutPieStage(force) {
     if (!pieWin || !pieStage || !pieTouch) return;
+    if (pieStageLaidOut && !force) return;
+    pieStageLaidOut = true;
     const size = getScreenSize(currentScene);
     const sw = size[0];
     const sh = size[1];
@@ -1401,27 +1409,31 @@
     activeSliceIdx = nextIdx;
 
     if (prevIdx >= 0 && prevIdx < pieNodes.length) {
-      const prev = pieNodes[prevIdx];
-      prev.highlightBg.setAlpha_(0.0);
-      prev.holder.setTransform_(IDENTITY_TRANSFORM);
+      pieNodes[prevIdx].highlightBg.setAlpha_(0.0);
     }
 
     if (nextIdx >= 0 && nextIdx < pieNodes.length) {
-      const cur = pieNodes[nextIdx];
-      cur.highlightBg.setAlpha_(1.0);
-      cur.holder.setTransform_(ACTIVE_SCALE_TRANSFORM);
-      triggerSelectionHaptic();
+      pieNodes[nextIdx].highlightBg.setAlpha_(1.0);
+      const now = Date.now();
+      if (now - lastHapticTime >= 90) {
+        lastHapticTime = now;
+        triggerSelectionHaptic();
+      }
+      if (pieHubTitle) {
+        const info = resolveAppInfo(currentItems[nextIdx]);
+        pieHubTitle.setText_(info.isSub ? (info.name + " >") : info.name);
+      }
+    } else if (pieHubTitle) {
+      const sub = currentSubKey ? SUB_PIES[currentSubKey] : null;
+      pieHubTitle.setText_(sub ? ("< " + sub.title) : "JinPie");
     }
 
-    updateHubForSlice(nextIdx);
     scheduleSubHoverIfNeeded(nextIdx);
   }
 
   function resetActiveHighlightFast() {
     if (activeSliceIdx >= 0 && activeSliceIdx < pieNodes.length) {
-      const prev = pieNodes[activeSliceIdx];
-      prev.highlightBg.setAlpha_(0.0);
-      prev.holder.setTransform_(IDENTITY_TRANSFORM);
+      pieNodes[activeSliceIdx].highlightBg.setAlpha_(0.0);
     }
     activeSliceIdx = -1;
   }
@@ -1488,7 +1500,6 @@
 
     updateHubForSlice(-1);
     pieWin.setHidden_(false);
-    animateContainerEntry();
   }
 
   function closePie() {
@@ -1818,9 +1829,7 @@
 
   function handleTouchMoved(tag, event) {
     if (mode !== "drag" && mode !== "interactive") return;
-    const now = Date.now();
-    if (now - lastMoveTime < MOVE_THROTTLE_MS) return;
-    lastMoveTime = now;
+
 
     const pt = getTouchInStage(event);
     if (!pt) return;
@@ -1948,6 +1957,15 @@
     });
 
     hook("UIProgressView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
+      if (mode !== "drag" && mode !== "interactive") {
+        orig(touches, event);
+        return;
+      }
+      const now = Date.now();
+      if (now - lastMoveTime < MOVE_THROTTLE_MS) {
+        return;
+      }
+      lastMoveTime = now;
       let tag = 0;
       try {
         tag = Number(self.tag());
@@ -2019,7 +2037,7 @@
       if (mode !== "idle" && !cachedCfg.enabled) {
         closePie();
       } else if (mode === "interactive" || mode === "picker") {
-        layoutPieStage();
+        layoutPieStage(true);
       }
     } catch (e) {
       safeLog("refreshOverlay error:", e);
@@ -2067,9 +2085,16 @@
         } catch (_) {}
       });
 
-      after(1.5, function () {
+      after(1.2, function () {
         try {
           refreshOverlay("delayed");
+          if (ensurePieWindow()) {
+            layoutPieStage(true);
+            const items = cachedCfg.slices.slice(0, MAX_SLICES);
+            lastRenderedKey = "root|" + items.join(",") + "|" + cachedCfg.accentName + "|" + pieOuterR;
+            populatePieSlices(items);
+            safeLog("step: pie pre-warmed");
+          }
         } catch (_) {}
       });
 

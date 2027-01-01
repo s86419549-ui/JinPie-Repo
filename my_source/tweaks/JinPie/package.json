@@ -1,7 +1,7 @@
 {
   "id": "com.jinpie.radial",
   "name": "JinPie",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "s86419549-ui",
   "section": "Launcher",
   "description": "AutoHotPie-style radial pie launcher with FloatingButton/WideEdge trigger, tap-to-open + flick hybrid control, ultra-low-RPC caching, 4 nested sub-pies, hover auto-expand, and quick app picker.",
@@ -17,21 +17,31 @@
       "title": "Trigger style",
       "kind": "choice",
       "default": "FloatingButton",
-      "options": ["FloatingButton", "WideEdge"]
+      "options": [
+        "FloatingButton",
+        "WideEdge"
+      ]
     },
     {
       "key": "sliceCount",
       "title": "Slice count",
       "kind": "choice",
       "default": "8",
-      "options": ["4", "6", "8"]
+      "options": [
+        "4",
+        "6",
+        "8"
+      ]
     },
     {
       "key": "edgeSide",
       "title": "Trigger edge",
       "kind": "choice",
       "default": "Right",
-      "options": ["Right", "Left"]
+      "options": [
+        "Right",
+        "Left"
+      ]
     },
     {
       "key": "handleYPercent",
@@ -47,7 +57,12 @@
       "title": "Accent color",
       "kind": "choice",
       "default": "Cyan",
-      "options": ["Cyan", "Orange", "Purple", "Emerald"]
+      "options": [
+        "Cyan",
+        "Orange",
+        "Purple",
+        "Emerald"
+      ]
     },
     {
       "key": "slice1",
