@@ -1,10 +1,10 @@
 {
   "id": "com.jinvideo.motion",
   "name": "JinVideo",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "s86419549-ui",
   "section": "Customization",
-  "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with per-slot native PHPickerViewController video selection directly from JinSB Settings.",
+  "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot PHPickerViewController selection.",
   "prefs": [
     {
       "key": "enabled",
@@ -30,6 +30,21 @@
       "min": 0.5,
       "max": 2.0,
       "step": 0.25
+    },
+    {
+      "key": "wallpaperDim",
+      "title": "Wallpaper dim overlay (readability)",
+      "kind": "slider",
+      "default": 0.1,
+      "min": 0.0,
+      "max": 0.6,
+      "step": 0.05
+    },
+    {
+      "key": "muteWhenOtherAudio",
+      "title": "Auto-mute when music/video apps play audio",
+      "kind": "switch",
+      "default": true
     },
     {
       "key": "respectSilentSwitch",
@@ -176,14 +191,14 @@
       "key": "kbOpacity",
       "title": "Keyboard video opacity",
       "kind": "slider",
-      "default": 0.38,
+      "default": 0.35,
       "min": 0.15,
       "max": 0.85,
       "step": 0.05
     },
     {
       "kind": "note",
-      "title": "Toggle any 'Pick ... video (Photos)' switch (ON or OFF) to open the native iOS PHPickerViewController right over JinSB Settings and select a video from your Photos app. Selected videos are automatically saved to Files -> On My iPhone -> jinsb -> JinVideo/ and applied immediately."
+      "title": "Toggle any 'Pick ... video (Photos)' switch to open PHPickerViewController directly over JinSB Settings. Home video & audio automatically pause/mute whenever any app, App Switcher, Control Center, Notification Center, Siri, or screen-off is active."
     }
   ]
 }

@@ -1,17 +1,19 @@
-// JinVideo v1.3.0 - Hardware-Looping Live Video Wallpapers & Keyboard Videos with Audio for iOS 27 JinSB.
-// Features in v1.3.0:
-//   - Per-slot native iOS PHPickerViewController (PhotosUI.framework) triggered directly from JinSB Settings
-//     switches (Home Screen, Lock Screen, KB Romaji, KB English(Japan), KB Emoji), presented directly as
-//     rootViewController on a top-level UIWindow so it appears reliably right over JinSB Settings.
-//   - Automatic UIImagePickerController (public.movie) fallback if PHPickerViewController is unavailable.
-//   - Explicit NSBundle loading of AVFoundation / AVFCore / AVFAudio / CoreMedia / Photos / PhotosUI.
-//   - Empty AVQueuePlayer.alloc().init() + AVPlayerLooper (+ AVPlayer manual-loop fallback).
-//   - Case-insensitive & extension-flexible video discovery (.mp4 / .mov / .m4v / .MOV).
+// JinVideo v1.4.0 - High-Quality Hardware-Looping Live Video Wallpapers & Keyboard Videos with Audio for iOS 27 JinSB.
+// Major Fixes & Quality Upgrades in v1.4.0:
+//   - Strict multi-signal Home Screen vs App / Switcher / Control Center / Notification Center / Siri / Screen-Off
+//     detection (unlockedEnvironmentMode, SBMainSwitcherControllerCoordinator, SBControlCenterController,
+//     SBCoverSheetPresentationManager, SBHomeScreenWindow visibility, SBDeviceApplicationSceneView check)
+//     so Home Screen video & audio NEVER keep playing outside the Home Screen.
+//   - Clean AVAudioSession lifecycle: instant mute+volume=0 on pause, single-slot audio exclusivity,
+//     auto-mute when music/video apps play audio (isOtherAudioPlaying), and NotifyOthersOnDeactivation when idle.
+//   - Faster 0.25s responsive tick with dynamic bounds/rotation sync and subtle readability dim scrim on wallpapers.
+//   - Per-slot native PHPickerViewController (+ UIImagePickerController fallback) triggered from JinSB Settings,
+//     auto-pausing all audio while picking.
 
 (function () {
   "use strict";
 
-  const VERSION = "1.3.0";
+  const VERSION = "1.4.0";
   const TAG_HOME_VIEW = 4970101;
   const TAG_LOCK_VIEW = 4970102;
   const TAG_KB_WIN = 4970103;
@@ -46,7 +48,11 @@
   let cachedApp = null;
   let cachedFM = null;
   let cachedLockMgr = null;
+  let cachedCoverSheetMgr = null;
   let cachedBacklight = null;
+  let cachedControlCenter = null;
+  let cachedSwitcherCoord = null;
+  let cachedAssistantCtrl = null;
   let cachedPrefsDefaults = null;
   let cachedInputCtrl = null;
   let cachedDisplayId = null;
@@ -78,7 +84,7 @@
   }
 
   function ensureAVFrameworksLoaded() {
-    if (avFrameworksLoaded && getCls("AVPlayer") && getCls("AVPlayerLayer")) return true;
+    if (avFrameworksLoaded && (getCls("AVQueuePlayer") || getCls("AVPlayer")) && getCls("AVPlayerLayer")) return true;
     loadFrameworks([
       "/System/Library/Frameworks/CoreMedia.framework",
       "/System/Library/Frameworks/AVFoundation.framework",
@@ -93,7 +99,7 @@
     delete C.AVPlayerLayer;
     delete C.AVAudioSession;
 
-    const ok = !!(getCls("AVPlayer") && getCls("AVPlayerLayer"));
+    const ok = !!((getCls("AVQueuePlayer") || getCls("AVPlayer")) && getCls("AVPlayerLayer"));
     avFrameworksLoaded = ok;
     return ok;
   }
@@ -163,12 +169,14 @@
 
   let isActive = true;
   let cfg = null;
+  let audioSessionActive = false;
   let lastAudioCategory = "";
   let cachedDirEntries = null;
   let cachedDirScanAt = 0;
   let loggedDirSnapshot = "";
   let loggedMissingMap = {};
-  let loggedStartupDiag = false;
+  let lastStateLabel = "";
+  let stateLogCount = 0;
   const lastPickSwitchStates = {};
 
   function reloadConfig() {
@@ -181,6 +189,8 @@
       enabled: isActive && parseBool(getPref("enabled", true), true),
       videoGravity: gravity,
       playbackRate: parseNum(getPref("playbackRate", 1.0), 1.0, 0.5, 2.0),
+      wallpaperDim: parseNum(getPref("wallpaperDim", 0.10), 0.10, 0.0, 0.60),
+      muteWhenOtherAudio: parseBool(getPref("muteWhenOtherAudio", true), true),
       respectSilentSwitch: parseBool(getPref("respectSilentSwitch", false), false),
       homeEnabled: parseBool(getPref("homeEnabled", true), true),
       homeVideo: String(getPref("homeVideo", "home.mp4")).trim(),
@@ -197,7 +207,7 @@
       kbEmojiVideo: String(getPref("kbEmojiVideo", "emoji.mp4")).trim(),
       kbAudio: parseBool(getPref("kbAudio", true), true),
       kbVolume: parseNum(getPref("kbVolume", 0.5), 0.5, 0.0, 1.0),
-      kbOpacity: parseNum(getPref("kbOpacity", 0.38), 0.38, 0.15, 0.85)
+      kbOpacity: parseNum(getPref("kbOpacity", 0.35), 0.35, 0.15, 0.85)
     };
     return cfg;
   }
@@ -451,7 +461,7 @@
 
   function closePickerWindow() {
     pickerOpen = false;
-    after(0.15, function () {
+    after(0.12, function () {
       try {
         if (pickerWin) {
           pickerWin.setHidden_(true);
@@ -496,7 +506,7 @@
         }
       }
     } catch (e) {
-      safeLog("PHAsset direct lookup fallback:", e);
+      safeLog("PHAsset lookup fallback:", e);
     }
     return false;
   }
@@ -506,10 +516,7 @@
       const provider = res && res.itemProvider ? res.itemProvider() : null;
       if (!provider) return false;
       const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
-      if (!tools || typeof tools.block !== "function") {
-        safeLog("PHPicker: itemProvider block bridge unavailable");
-        return false;
-      }
+      if (!tools || typeof tools.block !== "function") return false;
 
       let typeId = "public.movie";
       try {
@@ -570,7 +577,6 @@
 
       if (tryCopyViaPHAsset(res, stem)) return;
       if (tryCopyViaItemProvider(res, stem)) return;
-
       safeLog("PHPicker could not extract video URL for", stem);
     } catch (e) {
       safeLog("PHPicker finish error:", e);
@@ -585,11 +591,7 @@
       if (!stem || !info) return;
       const url = info.objectForKey_("UIImagePickerControllerMediaURL");
       const p = url && url.path ? String(url.path()) : "";
-      if (p && p.indexOf("/") === 0) {
-        installPickedVideoFile(p, stem);
-      } else {
-        safeLog("UIImagePicker: no media URL");
-      }
+      if (p && p.indexOf("/") === 0) installPickedVideoFile(p, stem);
     } catch (e) {
       safeLog("UIImagePicker finish error:", e);
     }
@@ -619,6 +621,7 @@
 
   function openPhotosPickerForStem(stem, label) {
     if (pickerOpen) return;
+    pauseAll();
     const delegate = ensurePickerDelegate();
     if (!delegate) {
       safeLog("PhotosPicker: delegate creation unavailable");
@@ -688,7 +691,7 @@
         const NSArray = getCls("NSArray");
         if (UIImagePickerController && NSArray) {
           const ip = UIImagePickerController.alloc().init();
-          ip.setSourceType_(0); // PhotoLibrary
+          ip.setSourceType_(0);
           ip.setMediaTypes_(NSArray.arrayWithObject_("public.movie"));
           ip.setDelegate_(delegate);
           pickerVC = ip;
@@ -703,8 +706,6 @@
 
       pickerActiveStem = stem;
       pickerOpen = true;
-      // Set picker directly as rootViewController so it displays reliably over JinSB Settings
-      // without UIKit modal-presentation restrictions on SpringBoard windows.
       pickerWin.setRootViewController_(pickerVC);
       pickerWin.setUserInteractionEnabled_(true);
       pickerWin.setHidden_(false);
@@ -717,26 +718,53 @@
   }
 
   // =========================================================================
-  // 3. Audio Session & Reusable Hardware-Looping Video Player Slot
+  // 3. Clean Audio Session & Hardware-Looping Video Player Slot
   // =========================================================================
+
+  function isOtherAudioPlayingNow() {
+    try {
+      const AVAudioSession = getCls("AVAudioSession");
+      const s = AVAudioSession ? AVAudioSession.sharedInstance() : null;
+      if (s && s.isOtherAudioPlaying) return !!s.isOtherAudioPlaying();
+    } catch (_) {}
+    return false;
+  }
 
   function ensureAudioSession(wantAudio) {
     if (!wantAudio) return;
     const targetCat = cfg && cfg.respectSilentSwitch
       ? "AVAudioSessionCategoryAmbient"
       : "AVAudioSessionCategoryPlayback";
-    if (lastAudioCategory === targetCat) return;
+    if (audioSessionActive && lastAudioCategory === targetCat) return;
     lastAudioCategory = targetCat;
     try {
       const AVAudioSession = getCls("AVAudioSession");
       const s = AVAudioSession ? AVAudioSession.sharedInstance() : null;
       if (s) {
+        // Option 1 = AVAudioSessionCategoryOptionMixWithOthers
         s.setCategory_withOptions_error_(targetCat, 1, null);
         s.setActive_error_(true, null);
+        audioSessionActive = true;
       }
     } catch (e) {
       safeLog("audioSession error:", e);
     }
+  }
+
+  function releaseAudioSessionIfIdle() {
+    if (!audioSessionActive) return;
+    audioSessionActive = false;
+    try {
+      const AVAudioSession = getCls("AVAudioSession");
+      const s = AVAudioSession ? AVAudioSession.sharedInstance() : null;
+      if (s) {
+        if (s.setActive_withOptions_error_) {
+          s.setActive_withOptions_error_(false, 1, null); // NotifyOthersOnDeactivation
+        } else if (s.setActive_error_) {
+          s.setActive_error_(false, null);
+        }
+      }
+    } catch (_) {}
   }
 
   function createVideoSlot(name, tag) {
@@ -748,6 +776,7 @@
       looper: null,
       layer: null,
       hostView: null,
+      dimView: null,
       attachedParent: null,
       attachedClassName: "",
       isPlaying: false,
@@ -758,12 +787,19 @@
       lastRate: -1,
       lastGravity: "",
       lastFrameKey: "",
+      lastDim: -1,
       usesManualLoop: false
     };
   }
 
   function destroySlotPlayer(slot) {
-    try { if (slot.player) slot.player.pause(); } catch (_) {}
+    try {
+      if (slot.player) {
+        slot.player.setMuted_(true);
+        slot.player.setVolume_(0);
+        slot.player.pause();
+      }
+    } catch (_) {}
     try { if (slot.looper && slot.looper.disableLooping) slot.looper.disableLooping(); } catch (_) {}
     try { if (slot.layer) slot.layer.removeFromSuperlayer(); } catch (_) {}
     slot.player = null;
@@ -772,8 +808,8 @@
     slot.urlKey = null;
     slot.isPlaying = false;
     slot.layerHidden = true;
-    slot.lastMuted = null;
-    slot.lastVol = -1;
+    slot.lastMuted = true;
+    slot.lastVol = 0;
     slot.lastRate = -1;
     slot.lastGravity = "";
     slot.lastFrameKey = "";
@@ -855,6 +891,9 @@
           player.setPreventsDisplaySleepDuringVideoPlayback_(false);
         }
       } catch (_) {}
+      // Always start muted until explicitly unmuted by setSlotPlayback.
+      try { player.setMuted_(true); } catch (_) {}
+      try { player.setVolume_(0); } catch (_) {}
 
       const layer = AVPlayerLayer.playerLayerWithPlayer_(player);
       if (!layer) return false;
@@ -862,7 +901,13 @@
       layer.setFrame_(bounds);
       if (startHidden) layer.setHidden_(true);
 
-      if (host) host.layer().addSublayer_(layer);
+      if (host) {
+        if (host.layer().insertSublayer_atIndex_) {
+          host.layer().insertSublayer_atIndex_(layer, 0);
+        } else {
+          host.layer().addSublayer_(layer);
+        }
+      }
 
       slot.urlKey = resolved.key;
       slot.player = player;
@@ -870,8 +915,8 @@
       slot.layer = layer;
       slot.isPlaying = false;
       slot.layerHidden = !!startHidden;
-      slot.lastMuted = null;
-      slot.lastVol = -1;
+      slot.lastMuted = true;
+      slot.lastVol = 0;
       slot.lastRate = -1;
       slot.lastGravity = cfg.videoGravity;
       slot.lastFrameKey = fKey;
@@ -893,14 +938,19 @@
     }
   }
 
-  function setSlotPlayback(slot, shouldPlay, wantAudio, volume, checkStall) {
-    if (!slot.player) return;
+  function setSlotPlayback(slot, shouldPlay, wantAudio, volume, checkStall, otherAudioPlaying) {
+    if (!slot.player) return false;
     if (shouldPlay) {
-      const muted = !(wantAudio && volume > 0.01);
+      const effectiveAudio = wantAudio && volume > 0.01 && !(cfg.muteWhenOtherAudio && otherAudioPlaying);
+      const muted = !effectiveAudio;
       if (!muted) ensureAudioSession(true);
       if (slot.lastMuted !== muted) {
         slot.lastMuted = muted;
         try { slot.player.setMuted_(muted); } catch (_) {}
+        if (muted) {
+          slot.lastVol = 0;
+          try { slot.player.setVolume_(0); } catch (_) {}
+        }
       }
       if (!muted && Math.abs(slot.lastVol - volume) > 0.01) {
         slot.lastVol = volume;
@@ -931,7 +981,7 @@
                   slot.player.seekToTime_([0, 1, 1, 0]);
                   if (Math.abs(targetRate - 1.0) > 0.01) slot.player.setRate_(targetRate);
                   else slot.player.play();
-                  return;
+                  return !muted;
                 }
               }
             }
@@ -945,20 +995,27 @@
           }
         } catch (_) {}
       }
+      return !muted;
     } else {
-      if (slot.isPlaying) {
-        slot.isPlaying = false;
-        try { slot.player.pause(); } catch (_) {}
-      }
+      // Hard mute + volume 0 + pause so zero audio ever bleeds when leaving Home/Lock/KB.
       if (slot.lastMuted !== true) {
         slot.lastMuted = true;
         try { slot.player.setMuted_(true); } catch (_) {}
       }
+      if (slot.lastVol !== 0) {
+        slot.lastVol = 0;
+        try { slot.player.setVolume_(0); } catch (_) {}
+      }
+      if (slot.isPlaying) {
+        slot.isPlaying = false;
+        try { slot.player.pause(); } catch (_) {}
+      }
+      return false;
     }
   }
 
   // =========================================================================
-  // 4. SpringBoard State Detection (Cached InputUI + Live Keyboard Mode)
+  // 4. Bulletproof SpringBoard Environment Detection (iOS 27 Multi-Signal)
   // =========================================================================
 
   function findActiveScene() {
@@ -1033,8 +1090,12 @@
         const BC = getCls("SBBacklightController");
         if (BC) cachedBacklight = BC.sharedInstance();
       }
-      if (cachedBacklight && cachedBacklight.screenIsOn) {
-        return !!cachedBacklight.screenIsOn();
+      if (cachedBacklight) {
+        if (cachedBacklight.screenIsOn && !cachedBacklight.screenIsOn()) return false;
+        if (cachedBacklight.backlightFactor) {
+          const f = Number(cachedBacklight.backlightFactor());
+          if (isFinite(f) && f <= 0.02) return false;
+        }
       }
     } catch (_) {}
     return true;
@@ -1047,22 +1108,140 @@
         if (LM) cachedLockMgr = LM.sharedInstance();
       }
       if (cachedLockMgr) {
-        if (cachedLockMgr.isLockScreenVisible) return !!cachedLockMgr.isLockScreenVisible();
-        if (cachedLockMgr.isUILocked) return !!cachedLockMgr.isUILocked();
+        if (cachedLockMgr.isLockScreenVisible && cachedLockMgr.isLockScreenVisible()) return true;
+        if (cachedLockMgr.isUILocked && cachedLockMgr.isUILocked()) return true;
+      }
+    } catch (_) {}
+    try {
+      if (!cachedCoverSheetMgr) {
+        const CS = getCls("SBCoverSheetPresentationManager");
+        if (CS) cachedCoverSheetMgr = CS.sharedInstance();
+      }
+      if (cachedCoverSheetMgr && cachedCoverSheetMgr.isVisible && cachedCoverSheetMgr.isVisible()) {
+        return true;
       }
     } catch (_) {}
     return false;
   }
 
-  function isAppInForeground() {
+  function isControlCenterOrSiriVisible() {
+    try {
+      if (!cachedControlCenter) {
+        const CC = getCls("SBControlCenterController");
+        if (CC) cachedControlCenter = CC.sharedInstance();
+      }
+      if (cachedControlCenter && cachedControlCenter.isVisible && cachedControlCenter.isVisible()) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (!cachedAssistantCtrl) {
+        const AC = getCls("SBAssistantController");
+        if (AC) cachedAssistantCtrl = AC.sharedInstance();
+      }
+      if (cachedAssistantCtrl && cachedAssistantCtrl.isVisible && cachedAssistantCtrl.isVisible()) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  // Returns { onHome: bool, reason: string } using multiple independent iOS 27 SpringBoard signals.
+  function detectHomeVsForeground(scene) {
+    // Signal 1: SBWindowScene -> layoutStateProvider -> layoutState -> unlockedEnvironmentMode
+    // (1 = Home Screen, 2 = App Switcher, 3 = Foreground Application)
+    try {
+      if (scene && scene.layoutStateProvider) {
+        const lp = scene.layoutStateProvider();
+        const ls = lp && lp.layoutState ? lp.layoutState() : null;
+        if (ls && ls.unlockedEnvironmentMode) {
+          const mode = Number(ls.unlockedEnvironmentMode());
+          if (mode === 2) return { onHome: false, reason: "switcher(layoutState)" };
+          if (mode === 3) return { onHome: false, reason: "app(layoutState)" };
+          if (mode > 1) return { onHome: false, reason: "envMode=" + mode };
+        }
+      }
+    } catch (_) {}
+
+    // Signal 2: SBWindowScene -> switcherController -> unlockedEnvironmentMode / isAnySwitcherVisible
+    try {
+      if (scene && scene.switcherController) {
+        const sc = scene.switcherController();
+        if (sc) {
+          if (sc.isAnySwitcherVisible && sc.isAnySwitcherVisible()) {
+            return { onHome: false, reason: "switcher(scene)" };
+          }
+          if (sc.unlockedEnvironmentMode) {
+            const mode = Number(sc.unlockedEnvironmentMode());
+            if (mode === 2) return { onHome: false, reason: "switcher(scMode)" };
+            if (mode === 3) return { onHome: false, reason: "app(scMode)" };
+            if (mode > 1) return { onHome: false, reason: "scMode=" + mode };
+          }
+        }
+      }
+    } catch (_) {}
+
+    // Signal 3: SBMainSwitcherControllerCoordinator.sharedInstance()
+    try {
+      if (!cachedSwitcherCoord) {
+        const SC = getCls("SBMainSwitcherControllerCoordinator");
+        if (SC) cachedSwitcherCoord = SC.sharedInstance();
+      }
+      if (cachedSwitcherCoord) {
+        if (cachedSwitcherCoord.isAnySwitcherVisible && cachedSwitcherCoord.isAnySwitcherVisible()) {
+          return { onHome: false, reason: "switcher(coord)" };
+        }
+        if (cachedSwitcherCoord.unlockedEnvironmentMode) {
+          const mode = Number(cachedSwitcherCoord.unlockedEnvironmentMode());
+          if (mode > 1) return { onHome: false, reason: "coordMode=" + mode };
+        }
+      }
+    } catch (_) {}
+
+    // Signal 4: UIApplication._accessibilityFrontMostApplication()
     try {
       const app = getApp();
       if (app && app._accessibilityFrontMostApplication) {
         const front = app._accessibilityFrontMostApplication();
-        if (front) return true;
+        if (front) return { onHome: false, reason: "app(frontMost)" };
       }
     } catch (_) {}
-    return false;
+
+    // Signal 5: Check if SBHomeScreenWindow itself is hidden or alpha == 0
+    // (When an app is open full-screen, iOS hides SBHomeScreenWindow or fades SBRootFolderView.)
+    try {
+      if (homeSlot.attachedParent) {
+        if (homeSlot.attachedParent.isHidden && homeSlot.attachedParent.isHidden()) {
+          return { onHome: false, reason: "homeHostHidden" };
+        }
+        if (homeSlot.attachedParent.alpha) {
+          const a = Number(homeSlot.attachedParent.alpha());
+          if (isFinite(a) && a < 0.05) return { onHome: false, reason: "homeHostAlpha0" };
+        }
+      }
+    } catch (_) {}
+
+    // Signal 6: Visible full-screen SBDeviceApplicationSceneView (physical ground truth for foreground app)
+    try {
+      const appViews = views("SBDeviceApplicationSceneView");
+      if (appViews && appViews.length > 0) {
+        for (let i = 0; i < appViews.length; i++) {
+          const v = appViews[i];
+          if (!v) continue;
+          if (v.isHidden && v.isHidden()) continue;
+          const a = v.alpha ? Number(v.alpha()) : 1;
+          if (a < 0.05) continue;
+          const w = v.window ? v.window() : null;
+          if (!w || (w.isHidden && w.isHidden())) continue;
+          const b = v.bounds ? v.bounds() : null;
+          if (b && b[2] >= 250 && b[3] >= 400) {
+            return { onHome: false, reason: "app(sceneView)" };
+          }
+        }
+      }
+    } catch (_) {}
+
+    return { onHome: true, reason: "home" };
   }
 
   let cachedKbRect = null;
@@ -1198,11 +1377,34 @@
   let currentScene = null;
   let tickCounter = 0;
 
+  function syncWallpaperDim(slot) {
+    if (!slot.dimView || !cfg) return;
+    if (Math.abs(slot.lastDim - cfg.wallpaperDim) > 0.005) {
+      slot.lastDim = cfg.wallpaperDim;
+      try {
+        slot.dimView.setAlpha_(cfg.wallpaperDim);
+        slot.dimView.setHidden_(cfg.wallpaperDim <= 0.005);
+      } catch (_) {}
+    }
+  }
+
   function ensureWallpaperHost(slot, viewClassNames, bounds) {
     if (slot.attachedParent && slot.hostView) {
       try {
-        if (slot.attachedParent.window && slot.attachedParent.window()) return true;
-        if (slot.attachedParent.isHidden && !slot.attachedParent.isHidden()) return true;
+        const alive = (slot.attachedParent.window && slot.attachedParent.window()) ||
+                      (slot.attachedParent.isHidden && !slot.attachedParent.isHidden());
+        if (alive) {
+          const pb = slot.attachedParent.bounds ? slot.attachedParent.bounds() : bounds;
+          if (pb && pb[2] >= 250 && pb[3] >= 400) {
+            const pKey = pb.join(",");
+            if (slot.lastFrameKey !== pKey) {
+              try { slot.hostView.setFrame_(pb); } catch (_) {}
+              try { if (slot.dimView) slot.dimView.setFrame_(pb); } catch (_) {}
+            }
+          }
+          syncWallpaperDim(slot);
+          return true;
+        }
       } catch (_) {}
       slot.attachedParent = null;
     }
@@ -1230,16 +1432,28 @@
 
     if (!targetParent) return false;
 
+    const parentBounds = targetParent.bounds ? targetParent.bounds() : bounds;
     if (!slot.hostView) {
       const UIView = getCls("UIView");
-      const v = UIView.alloc().initWithFrame_(bounds);
+      const UIColor = getCls("UIColor");
+      const v = UIView.alloc().initWithFrame_(parentBounds);
       v.setTag_(slot.tag);
       v.setUserInteractionEnabled_(false);
       v.setClipsToBounds_(true);
-      v.setBackgroundColor_(getCls("UIColor").clearColor());
+      v.setBackgroundColor_(UIColor.clearColor());
       v.setAutoresizingMask_(18);
       whenGone(v, "setHidden:", 1);
+
+      const dim = UIView.alloc().initWithFrame_(parentBounds);
+      dim.setUserInteractionEnabled_(false);
+      dim.setBackgroundColor_(UIColor.blackColor());
+      dim.setAutoresizingMask_(18);
+      dim.setAlpha_(cfg ? cfg.wallpaperDim : 0.10);
+      v.addSubview_(dim);
+
       slot.hostView = v;
+      slot.dimView = dim;
+      slot.lastDim = cfg ? cfg.wallpaperDim : 0.10;
     }
 
     try {
@@ -1256,10 +1470,12 @@
     } catch (_) {}
 
     try {
-      slot.hostView.setFrame_(targetParent.bounds());
+      slot.hostView.setFrame_(parentBounds);
+      if (slot.dimView) slot.dimView.setFrame_(parentBounds);
       targetParent.insertSubview_atIndex_(slot.hostView, 0);
       targetParent.sendSubviewToBack_(slot.hostView);
       slot.attachedParent = targetParent;
+      syncWallpaperDim(slot);
       if (slot.attachedClassName !== matchedClass) {
         slot.attachedClassName = matchedClass;
         safeLog(slot.name, "attached to:", matchedClass);
@@ -1345,7 +1561,7 @@
   function pauseAllKeyboards() {
     for (let i = 0; i < KB_MODE_KEYS.length; i++) {
       const sl = kbSlots[KB_MODE_KEYS[i]];
-      setSlotPlayback(sl, false, false, 0, false);
+      setSlotPlayback(sl, false, false, 0, false, false);
       setSlotLayerVisible(sl, false);
     }
     if (kbWin && kbWinVisible) {
@@ -1355,8 +1571,8 @@
   }
 
   function pauseAll() {
-    setSlotPlayback(homeSlot, false, false, 0, false);
-    setSlotPlayback(lockSlot, false, false, 0, false);
+    setSlotPlayback(homeSlot, false, false, 0, false, false);
+    setSlotPlayback(lockSlot, false, false, 0, false, false);
     if (homeSlot.hostView && homeSlot.isVisible) {
       homeSlot.isVisible = false;
       try { homeSlot.hostView.setHidden_(true); } catch (_) {}
@@ -1366,6 +1582,7 @@
       try { lockSlot.hostView.setHidden_(true); } catch (_) {}
     }
     pauseAllKeyboards();
+    releaseAudioSessionIfIdle();
   }
 
   function kbSpecForMode(m) {
@@ -1374,25 +1591,31 @@
     return cfg.kbRomajiVideo;
   }
 
+  function logStateTransition(label) {
+    if (label === lastStateLabel) return;
+    lastStateLabel = label;
+    if (stateLogCount < 20) {
+      stateLogCount += 1;
+      safeLog("state ->", label);
+    }
+  }
+
   // =========================================================================
-  // 6. Main State Loop (0.45s tick, zero-flash 3-slot keyboard switching)
+  // 6. Main State Loop (0.25s responsive tick, strict single-slot exclusivity)
   // =========================================================================
 
   function tick() {
     try {
       if (!cfg) reloadConfig();
       const screenOn = isScreenOn();
-      if (!cfg.enabled || !screenOn) {
-        if (!loggedStartupDiag) {
-          loggedStartupDiag = true;
-          safeLog("diag: enabled=" + cfg.enabled + " screenOn=" + screenOn);
-        }
+      if (!cfg.enabled || !screenOn || pickerOpen) {
+        logStateTransition(!cfg.enabled ? "disabled" : (pickerOpen ? "picker" : "screenOff"));
         pauseAll();
         return;
       }
 
       tickCounter += 1;
-      const checkStall = (tickCounter % 5 === 0);
+      const checkStall = (tickCounter % 8 === 0);
 
       const scene = currentScene || findActiveScene();
       if (scene) currentScene = scene;
@@ -1402,20 +1625,29 @@
       const orient = getOrientation();
 
       const locked = isLockScreenVisible();
-      const inApp = !locked && isAppInForeground();
-      const onHome = !locked && !inApp;
+      const ccOrSiri = !locked && isControlCenterOrSiriVisible();
+      const fgState = (!locked && !ccOrSiri) ? detectHomeVsForeground(scene) : { onHome: false, reason: locked ? "lock" : "cc/siri" };
+      const onHome = !locked && !ccOrSiri && fgState.onHome;
 
-      if (!loggedStartupDiag) {
-        loggedStartupDiag = true;
-        scanVideoDirs(true);
-        safeLog(
-          "diag: av=" + ensureAVFrameworksLoaded() +
-          " screen=" + sw + "x" + sh +
-          " locked=" + locked +
-          " inApp=" + inApp +
-          " onHome=" + onHome
-        );
+      // Keyboard check (runs when unlocked & not in CC/Siri; if keyboard is open on Home e.g. Spotlight,
+      // keyboard takes priority over Home audio so two tracks NEVER play together!).
+      let kbRect = null;
+      let activeKbMode = "Romaji";
+      if (cfg.kbEnabled && !locked && !ccOrSiri) {
+        activeKbMode = detectActiveKeyboardMode();
+        const modeChanged = (activeKbMode !== lastActiveKbMode);
+        kbRect = detectKeyboardRect(scene, sw, sh, orient, modeChanged);
       }
+
+      const otherAudio = cfg.muteWhenOtherAudio ? isOtherAudioPlayingNow() : false;
+      let anyAudioPlaying = false;
+
+      logStateTransition(
+        locked ? "lock" :
+        ccOrSiri ? "cc/siri" :
+        kbRect ? ("kb:" + activeKbMode + "@" + fgState.reason) :
+        fgState.reason
+      );
 
       // 1. Lock Screen Wallpaper
       if (cfg.lockEnabled && locked) {
@@ -1424,43 +1656,50 @@
           ["CSCoverSheetView", "SBDashBoardView", "SBCoverSheetWindow", "PBUIWallpaperWindow", "_SBWallpaperWindow"],
           bounds
         );
-        const okVid = okHost && ensureSlotLoaded(lockSlot, cfg.lockVideo, bounds, null, false);
+        const targetBounds = (lockSlot.hostView && lockSlot.hostView.bounds) ? lockSlot.hostView.bounds() : bounds;
+        const okVid = okHost && ensureSlotLoaded(lockSlot, cfg.lockVideo, targetBounds, null, false);
         if (okVid) {
           if (!lockSlot.isVisible) {
             lockSlot.isVisible = true;
             lockSlot.hostView.setHidden_(false);
           }
-          setSlotPlayback(lockSlot, true, cfg.lockAudio, cfg.lockVolume, checkStall);
+          if (setSlotPlayback(lockSlot, true, cfg.lockAudio, cfg.lockVolume, checkStall, otherAudio)) {
+            anyAudioPlaying = true;
+          }
         } else {
-          setSlotPlayback(lockSlot, false, false, 0, false);
+          setSlotPlayback(lockSlot, false, false, 0, false, false);
         }
       } else {
-        setSlotPlayback(lockSlot, false, false, 0, false);
+        setSlotPlayback(lockSlot, false, false, 0, false, false);
         if (lockSlot.hostView && lockSlot.isVisible) {
           lockSlot.isVisible = false;
           lockSlot.hostView.setHidden_(true);
         }
       }
 
-      // 2. Home Screen Wallpaper
-      if (cfg.homeEnabled && onHome) {
+      // 2. Home Screen Wallpaper (ONLY when strictly on Home Screen & no Spotlight keyboard open)
+      const allowHome = cfg.homeEnabled && onHome && !kbRect;
+      if (allowHome) {
         const okHost = ensureWallpaperHost(
           homeSlot,
           ["SBHomeScreenWindow", "SBRootFolderView", "PBUIWallpaperWindow", "_SBWallpaperWindow"],
           bounds
         );
-        const okVid = okHost && ensureSlotLoaded(homeSlot, cfg.homeVideo, bounds, null, false);
+        const targetBounds = (homeSlot.hostView && homeSlot.hostView.bounds) ? homeSlot.hostView.bounds() : bounds;
+        const okVid = okHost && ensureSlotLoaded(homeSlot, cfg.homeVideo, targetBounds, null, false);
         if (okVid) {
           if (!homeSlot.isVisible) {
             homeSlot.isVisible = true;
             homeSlot.hostView.setHidden_(false);
           }
-          setSlotPlayback(homeSlot, true, cfg.homeAudio, cfg.homeVolume, checkStall);
+          if (setSlotPlayback(homeSlot, true, cfg.homeAudio, cfg.homeVolume, checkStall, otherAudio)) {
+            anyAudioPlaying = true;
+          }
         } else {
-          setSlotPlayback(homeSlot, false, false, 0, false);
+          setSlotPlayback(homeSlot, false, false, 0, false, false);
         }
       } else {
-        setSlotPlayback(homeSlot, false, false, 0, false);
+        setSlotPlayback(homeSlot, false, false, 0, false, false);
         if (homeSlot.hostView && homeSlot.isVisible) {
           homeSlot.isVisible = false;
           homeSlot.hostView.setHidden_(true);
@@ -1468,46 +1707,46 @@
       }
 
       // 3. Keyboard Video Overlay (3 preloaded slots -> 0-flash switching!)
-      if (cfg.kbEnabled && !locked && !pickerOpen) {
-        const activeMode = detectActiveKeyboardMode();
-        const modeChanged = (activeMode !== lastActiveKbMode);
-        const kbRect = detectKeyboardRect(scene, sw, sh, orient, modeChanged);
+      if (kbRect) {
+        lastActiveKbMode = activeKbMode;
+        ensureKeyboardWindow(scene, sw, sh);
+        layoutKeyboardWindow(kbRect, sw, sh, orient, cfg.kbOpacity);
 
-        if (kbRect) {
-          lastActiveKbMode = activeMode;
-          ensureKeyboardWindow(scene, sw, sh);
-          layoutKeyboardWindow(kbRect, sw, sh, orient, cfg.kbOpacity);
+        const layerBounds = [0, 0, kbRect[2], kbRect[3]];
+        const activeSlot = kbSlots[activeKbMode] || kbSlots.Romaji;
+        const okActive = ensureSlotLoaded(activeSlot, kbSpecForMode(activeKbMode), layerBounds, kbHostView, true);
 
-          const layerBounds = [0, 0, kbRect[2], kbRect[3]];
-          const activeSlot = kbSlots[activeMode] || kbSlots.Romaji;
-          const okActive = ensureSlotLoaded(activeSlot, kbSpecForMode(activeMode), layerBounds, kbHostView, true);
-
-          for (let i = 0; i < KB_MODE_KEYS.length; i++) {
-            const k = KB_MODE_KEYS[i];
-            const sl = kbSlots[k];
-            if (sl === activeSlot && okActive) {
-              setSlotLayerVisible(sl, true);
-              setSlotPlayback(sl, true, cfg.kbAudio, cfg.kbVolume, checkStall);
-            } else {
-              setSlotPlayback(sl, false, false, 0, false);
-              setSlotLayerVisible(sl, false);
-            }
+        // Pause inactive slots FIRST so audio never overlaps on globe/emoji switch.
+        for (let i = 0; i < KB_MODE_KEYS.length; i++) {
+          const sl = kbSlots[KB_MODE_KEYS[i]];
+          if (sl !== activeSlot) {
+            setSlotPlayback(sl, false, false, 0, false, false);
+            setSlotLayerVisible(sl, false);
           }
-
-          if (okActive) {
-            if (!kbWinVisible) {
-              kbWinVisible = true;
-              kbWin.setHidden_(false);
-            }
-          } else if (kbWinVisible) {
+        }
+        if (okActive) {
+          setSlotLayerVisible(activeSlot, true);
+          if (setSlotPlayback(activeSlot, true, cfg.kbAudio, cfg.kbVolume, checkStall, otherAudio)) {
+            anyAudioPlaying = true;
+          }
+          if (!kbWinVisible) {
+            kbWinVisible = true;
+            kbWin.setHidden_(false);
+          }
+        } else {
+          setSlotPlayback(activeSlot, false, false, 0, false, false);
+          setSlotLayerVisible(activeSlot, false);
+          if (kbWinVisible) {
             kbWinVisible = false;
             kbWin.setHidden_(true);
           }
-        } else {
-          pauseAllKeyboards();
         }
       } else {
         pauseAllKeyboards();
+      }
+
+      if (!anyAudioPlaying) {
+        releaseAudioSessionIfIdle();
       }
     } catch (e) {
       safeLog("tick error:", e);
@@ -1578,9 +1817,9 @@
         }
       });
 
-      after(1.0, tick);
+      after(0.8, tick);
       prewarmKeyboards();
-      every(0.45, tick);
+      every(0.25, tick);
       safeLog("JinVideo v" + VERSION + " ready");
     } catch (e) {
       safeLog("bootstrap error:", e);
