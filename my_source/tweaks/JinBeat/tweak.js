@@ -1,4 +1,4 @@
-// JinBeat v1.0.0 - Apple Liquid Glass Real-Time SpringBoard Audio Visualizer for iOS 27 JinSB
+// JinBeat v1.2.0 - Apple Liquid Glass Real-Time SpringBoard Audio Visualizer for iOS 27 JinSB
 // Target: iPhone 14 Plus (Notch) & Dynamic Island devices, iOS 27.0.1, jinsb 2.6.0
 // Architecture:
 //   1. AudioEngine          - MediaRemote / SBMediaController + AVAudioRecorder Mic + Demo Beat 5-band spring envelope
@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.1.1";
+  const VERSION = "1.2.0";
   const TAG_EDGE_WIN = 4990101;
   const TAG_HUD_WIN = 4990102;
   const WIN_LEVEL_EDGE = 10000015.0;
@@ -105,9 +105,57 @@
     }
   }
 
+  // Strongly-retained quantized UIColor -> CGColorRef pool.
+  // Prevents JSC GC from deallocating the owning UIColor while Core Animation
+  // holds or compares its interior CGColorRef (eliminates EXC_ARM_PAC_FAIL in CFEqual).
+  const cgColorPool = Object.create(null);
+  let cgColorPoolCount = 0;
+  const CG_POOL_MAX = 512;
+
   function makeCGColor(rgb, alpha) {
-    const uic = makeUIColor(rgb, alpha);
-    try { return uic ? uic.CGColor() : null; } catch (_) { return null; }
+    if (!rgb) return null;
+    const step = cgColorPoolCount < CG_POOL_MAX ? 8 : 32;
+    const aStep = cgColorPoolCount < CG_POOL_MAX ? 20 : 5;
+    const qr = Math.min(255, Math.round(clamp(rgb[0], 0, 255) / step) * step);
+    const qg = Math.min(255, Math.round(clamp(rgb[1], 0, 255) / step) * step);
+    const qb = Math.min(255, Math.round(clamp(rgb[2], 0, 255) / step) * step);
+    const qa = Math.round(clamp(alpha, 0, 1) * aStep) / aStep;
+    const key = qr + "," + qg + "," + qb + "," + qa;
+    const hit = cgColorPool[key];
+    if (hit) return hit.cg;
+    const uic = makeUIColor([qr, qg, qb], qa);
+    if (!uic) return null;
+    try {
+      const cg = uic.CGColor();
+      if (!cg) return null;
+      cgColorPool[key] = { uic: uic, cg: cg };
+      cgColorPoolCount++;
+      return cg;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Deduplicated CALayer/CAShapeLayer CGColor setter (skips redundant ObjC setter calls)
+  const layerColorMemo = Object.create(null);
+  function setLayerCGColor(memoKey, layer, setterName, rgb, alpha) {
+    if (!layer || !rgb) return;
+    const cg = makeCGColor(rgb, alpha);
+    if (!cg) return;
+    if (layerColorMemo[memoKey] === cg) return;
+    layerColorMemo[memoKey] = cg;
+    try { layer[setterName](cg); } catch (_) {}
+  }
+
+  // Strongly-retained UIBezierPath per CAShapeLayer (keeps owning UIBezierPath alive across setPath_)
+  const retainedPaths = Object.create(null);
+  function setLayerPath(pathKey, layer, bezierPath) {
+    if (!layer || !bezierPath) return;
+    retainedPaths[pathKey] = bezierPath;
+    try {
+      const cgp = bezierPath.CGPath();
+      if (cgp) layer.setPath_(cgp);
+    } catch (_) {}
   }
 
   function dictGet(dict, key) {
@@ -850,14 +898,11 @@
           }
           p.addLineToPoint_([w, h]);
           p.closePath();
-          behindLayer.setPath_(p.CGPath());
-          const fillC = makeCGColor(palette[0], clamp((0.10 + env.subBass * 0.18) * zScale, 0, 0.30));
-          const strokeC = makeCGColor(palette[1], clamp((0.25 + env.bass * 0.45) * zScale, 0, 0.72));
-          if (fillC) behindLayer.setFillColor_(fillC);
-          if (strokeC) {
-            behindLayer.setStrokeColor_(strokeC);
-            behindLayer.setShadowColor_(strokeC);
-          }
+          setLayerPath("z_behind", behindLayer, p);
+          setLayerCGColor("z_behind_fill", behindLayer, "setFillColor_", palette[0], clamp((0.10 + env.subBass * 0.18) * zScale, 0, 0.30));
+          const bStrokeA = clamp((0.25 + env.bass * 0.45) * zScale, 0, 0.72);
+          setLayerCGColor("z_behind_stroke", behindLayer, "setStrokeColor_", palette[1], bStrokeA);
+          setLayerCGColor("z_behind_shadow", behindLayer, "setShadowColor_", palette[1], bStrokeA);
           behindLayer.setOpacity_(clamp((0.35 + env.subBass * 0.55) * zScale, 0, 0.92));
         } catch (_) {}
       }
@@ -865,11 +910,8 @@
       if (chorusVeilLayer) {
         try {
           const veilA = clamp((env.chorus - 0.35) * 0.18 * zScale, 0, 0.14);
-          const cv = makeCGColor(palette[2], veilA);
-          if (cv) {
-            chorusVeilLayer.setBackgroundColor_(cv);
-            chorusVeilLayer.setOpacity_(veilA > 0.005 ? 1.0 : 0.0);
-          }
+          setLayerCGColor("z_veil_bg", chorusVeilLayer, "setBackgroundColor_", palette[2], veilA);
+          chorusVeilLayer.setOpacity_(veilA > 0.005 ? 1.0 : 0.0);
         } catch (_) {}
       }
 
@@ -886,12 +928,10 @@
             if (i === 0) p.moveToPoint_([x, y]);
             else p.addLineToPoint_([x, y]);
           }
-          midLayer.setPath_(p.CGPath());
-          const mc = makeCGColor(palette[2], clamp((0.22 + env.mid * 0.42) * zScale, 0, 0.65));
-          if (mc) {
-            midLayer.setStrokeColor_(mc);
-            midLayer.setShadowColor_(mc);
-          }
+          setLayerPath("z_mid", midLayer, p);
+          const mStrokeA = clamp((0.22 + env.mid * 0.42) * zScale, 0, 0.65);
+          setLayerCGColor("z_mid_stroke", midLayer, "setStrokeColor_", palette[2], mStrokeA);
+          setLayerCGColor("z_mid_shadow", midLayer, "setShadowColor_", palette[2], mStrokeA);
           midLayer.setOpacity_(clamp((0.25 + env.mid * 0.6) * zScale, 0, 0.85));
         } catch (_) {}
       }
@@ -908,12 +948,10 @@
           const p = UIBezierPath.bezierPath();
           p.moveToPoint_([x0, 3]);
           p.addLineToPoint_([x1, 3]);
-          frontDockLayer.setPath_(p.CGPath());
-          const fc = makeCGColor(palette[0], clamp((0.35 + env.high * 0.55) * zScale, 0, 0.90));
-          if (fc) {
-            frontDockLayer.setStrokeColor_(fc);
-            frontDockLayer.setShadowColor_(fc);
-          }
+          setLayerPath("z_front", frontDockLayer, p);
+          const fStrokeA = clamp((0.35 + env.high * 0.55) * zScale, 0, 0.90);
+          setLayerCGColor("z_front_stroke", frontDockLayer, "setStrokeColor_", palette[0], fStrokeA);
+          setLayerCGColor("z_front_shadow", frontDockLayer, "setShadowColor_", palette[0], fStrokeA);
           frontDockLayer.setOpacity_(clamp((0.3 + env.high * 0.65) * zScale, 0, 0.95));
         } catch (_) {}
       }
@@ -1121,9 +1159,8 @@
             }
           }
         }
-        constellationLayer.setPath_(path.CGPath());
-        const sc = makeCGColor(palette[3], 0.45);
-        if (sc) constellationLayer.setStrokeColor_(sc);
+        setLayerPath("epi_constellation", constellationLayer, path);
+        setLayerCGColor("epi_constellation_stroke", constellationLayer, "setStrokeColor_", palette[3], 0.45);
         constellationLayer.setOpacity_(links > 0 ? clamp((env.chorus - 0.52) * 1.4 * cfg.preset.constellation, 0, 0.55) : 0.0);
       } catch (_) {}
     }
@@ -1194,8 +1231,7 @@
         try {
           const ly = v.layer();
           if (ly) {
-            const haloColor = makeCGColor(rec.rgb, 0.85);
-            if (haloColor) ly.setShadowColor_(haloColor);
+            setLayerCGColor("epi_halo_" + rec.key, ly, "setShadowColor_", rec.rgb, 0.85);
             ly.setShadowOpacity_(clamp(0.18 + energy * 0.42 * waveMult, 0, 0.65));
             ly.setShadowRadius_(clamp(4.0 + energy * 10.0 * waveMult, 3.0, 16.0));
             ly.setShadowOffset_([0, 2]);
@@ -1208,7 +1244,7 @@
               p.setFrame_([0, 0, bw, bh]);
               p.setFillColor_(null);
               p.setLineWidth_(1.1);
-              p.setPath_(UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, bw, bh], bw * 0.225).CGPath());
+              setLayerPath("epi_prism_" + rec.key, p, UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, bw, bh], bw * 0.225));
               ly.addSublayer_(p);
               rec.prismLayer = p;
             }
@@ -1216,8 +1252,7 @@
               const st = (env.phase * 0.55 + i * 0.09) % 1.0;
               rec.prismLayer.setStrokeStart_(st);
               rec.prismLayer.setStrokeEnd_(Math.min(1.0, st + 0.22));
-              const pc = makeCGColor(palette[3], 0.7);
-              if (pc) rec.prismLayer.setStrokeColor_(pc);
+              setLayerCGColor("epi_prism_stroke_" + rec.key, rec.prismLayer, "setStrokeColor_", palette[3], 0.7);
               rec.prismLayer.setOpacity_(clamp(env.high * 0.72 * waveMult, 0, 0.8));
             }
           }
@@ -1231,8 +1266,7 @@
         try {
           const ly = brec.view.layer();
           if (ly) {
-            const gc = makeCGColor([255, 240, 245], 0.9);
-            if (gc) ly.setShadowColor_(gc);
+            setLayerCGColor("epi_badge_" + bKeys[i], ly, "setShadowColor_", [255, 240, 245], 0.9);
             ly.setShadowOpacity_(clamp(env.air * 0.75, 0, 0.85));
             ly.setShadowRadius_(clamp(2.5 + env.air * 6.5, 2.0, 9.0));
           }
@@ -1298,7 +1332,7 @@
             const w = Number(b[2]) || 396, h = Number(b[3]) || 94;
             dockCaustics = CAShapeLayer.layer();
             dockCaustics.setFrame_([12, 4, w - 24, h - 12]);
-            dockCaustics.setPath_(UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, w - 24, h - 12], 28).CGPath());
+            setLayerPath("lg_dock_caustics", dockCaustics, UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, w - 24, h - 12], 28));
             dockCaustics.setLineWidth_(1.5);
             dockCaustics.setShadowOffset_([0, 0]);
             dockCaustics.setShadowRadius_(14.0);
@@ -1337,7 +1371,7 @@
                 rl.setFrame_([0, 0, bw, bh]);
                 rl.setFillColor_(null);
                 rl.setLineWidth_(1.3);
-                rl.setPath_(UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, bw, bh], 24).CGPath());
+                setLayerPath("lg_rim_" + k, rl, UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, bw, bh], 24));
                 rl.setOpacity_(0.0);
                 v.layer().addSublayer_(rl);
                 rimLayers[k] = { view: v, layer: rl };
@@ -1359,13 +1393,10 @@
       // Dock caustics & liquid meniscus top edge
       if (dockCaustics) {
         try {
-          const fillC = makeCGColor(palette[0], clamp((0.08 + env.bass * 0.16) * gScale, 0, 0.26));
-          const rimC = makeCGColor(palette[1], clamp((0.28 + env.mid * 0.48) * gScale, 0, 0.78));
-          if (fillC) dockCaustics.setFillColor_(fillC);
-          if (rimC) {
-            dockCaustics.setStrokeColor_(rimC);
-            dockCaustics.setShadowColor_(rimC);
-          }
+          setLayerCGColor("lg_dock_fill", dockCaustics, "setFillColor_", palette[0], clamp((0.08 + env.bass * 0.16) * gScale, 0, 0.26));
+          const dRimA = clamp((0.28 + env.mid * 0.48) * gScale, 0, 0.78);
+          setLayerCGColor("lg_dock_stroke", dockCaustics, "setStrokeColor_", palette[1], dRimA);
+          setLayerCGColor("lg_dock_shadow", dockCaustics, "setShadowColor_", palette[1], dRimA);
           dockCaustics.setOpacity_(clamp((0.35 + env.bass * 0.55) * gScale, 0, 0.90));
         } catch (_) {}
       }
@@ -1383,9 +1414,8 @@
             [mw * 0.33, 4 - amp * Math.sin(env.phase * 3.8)],
             [mw * 0.66, 4 + amp * Math.cos(env.phase * 3.4)]
           );
-          dockMeniscus.setPath_(p.CGPath());
-          const mc = makeCGColor(palette[3], 0.72);
-          if (mc) dockMeniscus.setStrokeColor_(mc);
+          setLayerPath("lg_dock_meniscus", dockMeniscus, p);
+          setLayerCGColor("lg_dock_meniscus_stroke", dockMeniscus, "setStrokeColor_", palette[3], 0.72);
           dockMeniscus.setOpacity_(clamp(env.bass * 0.8 * gScale, 0, 0.85));
         } catch (_) {}
       }
@@ -1396,8 +1426,7 @@
       for (let i = 0; i < rimKeys.length; i++) {
         const rl = rimLayers[rimKeys[i]].layer;
         try {
-          const rc = makeCGColor(palette[i % 2 === 0 ? 0 : 2], 0.75);
-          if (rc) rl.setStrokeColor_(rc);
+          setLayerCGColor("lg_rim_stroke_" + rimKeys[i], rl, "setStrokeColor_", palette[i % 2 === 0 ? 0 : 2], 0.75);
           rl.setStrokeStart_(stereoAngle);
           rl.setStrokeEnd_(Math.min(1.0, stereoAngle + 0.28 + env.mid * 0.14));
           rl.setOpacity_(clamp((0.2 + env.mid * 0.65) * gScale, 0, 0.85));
@@ -1552,9 +1581,8 @@
             }
             p.addQuadCurveToPoint_controlPoint_([nx1 + 18, 2], [nx1 + 6, ny]);
           }
-          notchWaveLayer.setPath_(p.CGPath());
-          const nc = makeCGColor(palette[0], 0.85);
-          if (nc) notchWaveLayer.setStrokeColor_(nc);
+          setLayerPath("osc_notch", notchWaveLayer, p);
+          setLayerCGColor("osc_notch_stroke", notchWaveLayer, "setStrokeColor_", palette[0], 0.85);
           notchWaveLayer.setOpacity_(clamp((0.25 + env.energy * 0.7) * cScale, 0, 0.92));
         } catch (_) {}
       }
@@ -1568,17 +1596,15 @@
           const lp = UIBezierPath.bezierPath();
           lp.moveToPoint_([1.5, midY - lenL * 0.5]);
           lp.addLineToPoint_([1.5, midY + lenL * 0.5]);
-          leftBezelLayer.setPath_(lp.CGPath());
-          const lc = makeCGColor(palette[1], 0.72);
-          if (lc) leftBezelLayer.setStrokeColor_(lc);
+          setLayerPath("osc_left_bezel", leftBezelLayer, lp);
+          setLayerCGColor("osc_left_bezel_stroke", leftBezelLayer, "setStrokeColor_", palette[1], 0.72);
           leftBezelLayer.setOpacity_(clamp(env.stereoL * 0.75 * cScale, 0, 0.85));
 
           const rp = UIBezierPath.bezierPath();
           rp.moveToPoint_([w - 1.5, midY - lenR * 0.5]);
           rp.addLineToPoint_([w - 1.5, midY + lenR * 0.5]);
-          rightBezelLayer.setPath_(rp.CGPath());
-          const rc = makeCGColor(palette[2], 0.72);
-          if (rc) rightBezelLayer.setStrokeColor_(rc);
+          setLayerPath("osc_right_bezel", rightBezelLayer, rp);
+          setLayerCGColor("osc_right_bezel_stroke", rightBezelLayer, "setStrokeColor_", palette[2], 0.72);
           rightBezelLayer.setOpacity_(clamp(env.stereoR * 0.75 * cScale, 0, 0.85));
         } catch (_) {}
       }
@@ -1590,9 +1616,8 @@
           const hp = UIBezierPath.bezierPath();
           hp.moveToPoint_([(w - hbW) * 0.5, h - 8.5]);
           hp.addLineToPoint_([(w + hbW) * 0.5, h - 8.5]);
-          homeBarLayer.setPath_(hp.CGPath());
-          const hc = makeCGColor(palette[3], 0.78);
-          if (hc) homeBarLayer.setStrokeColor_(hc);
+          setLayerPath("osc_homebar", homeBarLayer, hp);
+          setLayerCGColor("osc_homebar_stroke", homeBarLayer, "setStrokeColor_", palette[3], 0.78);
           homeBarLayer.setOpacity_(clamp((0.2 + env.subBass * 0.65) * cScale, 0, 0.88));
         } catch (_) {}
       }
@@ -1616,9 +1641,8 @@
         const p = UIBezierPath.bezierPathWithArcCenter_radius_startAngle_endAngle_clockwise_(
           [0, originY], radius, -Math.PI * 0.5, Math.PI * 0.5, true
         );
-        volRippleLayer.setPath_(p.CGPath());
-        const vc = makeCGColor(palette[0], (1.0 - volRippleProgress) * 0.85);
-        if (vc) volRippleLayer.setStrokeColor_(vc);
+        setLayerPath("osc_volripple", volRippleLayer, p);
+        setLayerCGColor("osc_volripple_stroke", volRippleLayer, "setStrokeColor_", palette[0], (1.0 - volRippleProgress) * 0.85);
         volRippleLayer.setOpacity_(1.0 - volRippleProgress);
       } catch (_) {}
     }
@@ -1675,12 +1699,10 @@
               dateViews[0].superview().layer().insertSublayer_below_(clockBehindLayer, dateViews[0].layer());
             }
             if (clockBehindLayer) {
-              const c0 = makeCGColor(palette[0], clamp(0.16 * env.bass * cScale, 0, 0.25));
-              if (c0) {
-                clockBehindLayer.setBackgroundColor_(c0);
-                clockBehindLayer.setShadowColor_(c0);
-                clockBehindLayer.setOpacity_(clamp(0.3 + env.bass * 0.65, 0, 0.9));
-              }
+              const clkA = clamp(0.16 * env.bass * cScale, 0, 0.25);
+              setLayerCGColor("osc_clock_bg", clockBehindLayer, "setBackgroundColor_", palette[0], clkA);
+              setLayerCGColor("osc_clock_shadow", clockBehindLayer, "setShadowColor_", palette[0], clkA);
+              clockBehindLayer.setOpacity_(clamp(0.3 + env.bass * 0.65, 0, 0.9));
             }
           }
         } else if (clockBehindLayer) {
@@ -1699,11 +1721,8 @@
             swItems[0].superview().layer().insertSublayer_atIndex_(switcherStageLayer, 0);
           }
           if (switcherStageLayer) {
-            const s0 = makeCGColor(palette[1], clamp(0.14 * env.bass * cScale, 0, 0.22));
-            if (s0) {
-              switcherStageLayer.setBackgroundColor_(s0);
-              switcherStageLayer.setOpacity_(clamp(0.25 + env.energy * 0.6, 0, 0.8));
-            }
+            setLayerCGColor("osc_switcher_bg", switcherStageLayer, "setBackgroundColor_", palette[1], clamp(0.14 * env.bass * cScale, 0, 0.22));
+            switcherStageLayer.setOpacity_(clamp(0.25 + env.energy * 0.6, 0, 0.8));
           }
         } else if (switcherStageLayer) {
           switcherStageLayer.setOpacity_(0.0);
@@ -1827,8 +1846,7 @@
 
         const display = artist ? (title + "  ·  " + artist) : title;
         hudLabel.setText_(display);
-        const bc = makeCGColor(palette[0], 0.55);
-        if (bc && hudWin._pill) hudWin._pill.layer().setBorderColor_(bc);
+        if (hudWin._pill) setLayerCGColor("hud_pill_border", hudWin._pill.layer(), "setBorderColor_", palette[0], 0.55);
         hudWin.setHidden_(false);
         hudExpireMs = Date.now() + 2500; // 2.5 seconds "Glass Whisper"
       } catch (_) {}
