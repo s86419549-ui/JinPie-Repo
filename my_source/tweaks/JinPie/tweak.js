@@ -1,4 +1,4 @@
-// JinPie v1.4.0 - Ultra-Low-RPC Multi-Page Radial Pie Launcher for iOS 27 JinSB.
+// JinPie v1.4.1 - Ultra-Low-RPC Multi-Page Radial Pie Launcher for iOS 27 JinSB.
 // Built strictly against verified 34306/jinsb Script.m / Hook.m runtime APIs.
 // Globals used: cls, hook, views, after, every, pref, onPrefs, onSwitch, whenGone, log, device.
 // No Objective-C blocks (@?) are passed from JS.
@@ -17,7 +17,7 @@
   // 1. Constants, Config & Cached ObjC Singletons / Palette
   // =========================================================================
 
-  const VERSION = "1.4.0";
+  const VERSION = "1.4.1";
 
   const TAG_STRIP_WIN = 4870145;
   const TAG_PIE_WIN = 4870146;
@@ -28,9 +28,9 @@
   const WIN_LEVEL_PIE_DRAG = 2049.0;
   const WIN_LEVEL_PIE_INTERACTIVE = 2051.0;
 
-  const FLOAT_WIN_W = 56;
-  const FLOAT_WIN_H = 56;
-  const FLOAT_BTN_SIZE = 44;
+  const FLOAT_WIN_W = 64;
+  const FLOAT_WIN_H = 64;
+  const FLOAT_BTN_SIZE = 46;
   const FLOAT_EDGE_INSET = 10;
 
   const WIDE_WIN_W = 44;
@@ -38,10 +38,10 @@
   const WIDE_PILL_W = 10;
   const WIDE_PILL_H = 84;
 
-  const TAP_MAX_MS = 350;
+  const TAP_MAX_MS = 400;
   const LONG_PRESS_SEC = 0.65;
   const HOVER_SUB_SEC = 0.35;
-  const DRAG_MOVE_LIMIT = 14;
+  const DRAG_MOVE_LIMIT = 24;
   const MOVE_THROTTLE_MS = 50;
   const MAX_SLICES = 8;
 
@@ -223,7 +223,9 @@
   let stripBtnGlyph = null;
   let stripPill = null;
   let stripTouch = null;
-  let triggerCenterX = 365;
+  let stripOriginX = 354;
+  let stripOriginY = 408;
+  let triggerCenterX = 386;
   let triggerCenterY = 440;
 
   // Pie window references (lazy).
@@ -442,6 +444,7 @@
 
         cachedColors = {
           clear: clear,
+          touchHitBg: makeColor(0.0, 0.0, 0.0, 0.005),
           stageDim: makeColor(0.0, 0.0, 0.0, 0.18),
           dark92: makeColor(0.06, 0.08, 0.13, 0.92),
           dark84: makeColor(0.06, 0.08, 0.13, 0.84),
@@ -882,19 +885,21 @@
     return [W / 2 + x - w / 2, H / 2 + y - h / 2, w, h];
   }
 
+  const TOUCH_VIEW_CLASS = "UICollectionReusableView";
+
   function makeTouchReceiver(tag, frame) {
-    const pv = getCls("UIProgressView").alloc().initWithFrame_(frame);
-    pv.setTag_(tag);
-    pv.setBackgroundColor_(cachedColors.clear);
-    pv.setProgressTintColor_(cachedColors.clear);
-    pv.setTrackTintColor_(cachedColors.clear);
-    pv.setUserInteractionEnabled_(true);
-    pv.setOpaque_(false);
+    // UICollectionReusableView is a plain UIView subclass with zero height clamping
+    // (unlike UIProgressView which clamps height to 4pt) and zero SpringBoard conflicts.
+    const v = getCls(TOUCH_VIEW_CLASS).alloc().initWithFrame_(frame);
+    v.setTag_(tag);
+    v.setBackgroundColor_(cachedColors.touchHitBg);
+    v.setUserInteractionEnabled_(true);
+    v.setOpaque_(false);
     try {
-      pv.setMultipleTouchEnabled_(false);
-      pv.setExclusiveTouch_(true);
+      v.setMultipleTouchEnabled_(false);
+      v.setExclusiveTouch_(true);
     } catch (_) {}
-    return pv;
+    return v;
   }
 
   function cleanupExistingWindows() {
@@ -1001,6 +1006,8 @@
     const centerY = currentScreenH * (cfg.yPct / 100.0);
     const y = Math.max(48, Math.min(currentScreenH - winH - 48, centerY - winH / 2));
 
+    stripOriginX = x;
+    stripOriginY = y;
     triggerCenterX = x + winW / 2;
     triggerCenterY = y + winH / 2;
 
@@ -1098,7 +1105,6 @@
 
     const touch = makeTouchReceiver(TAG_PIE_TOUCH, [0, 0, currentScreenW, currentScreenH]);
     touch.setUserInteractionEnabled_(false);
-    stage.addSubview_(touch);
 
     const dim = pieOuterR * 2;
     const container = UIView.alloc().initWithFrame_([0, 0, dim, dim]);
@@ -1159,6 +1165,8 @@
 
     const hubSub = makeLabel([6, pieHubR + 2, hubDim - 12, 15], "Tap / Slide", 10, false, cachedColors.white68, 1);
     hub.addSubview_(hubSub);
+
+    stage.addSubview_(touch);
 
     pieWin = w;
     pieStage = stage;
@@ -1730,6 +1738,7 @@
     card.addSubview_(nextBtn);
 
     pickerCard = card;
+    if (pieTouch) { try { stage.bringSubviewToFront_(pieTouch); } catch (_) {} }
   }
 
   function renderPickerPage() {
@@ -1888,12 +1897,20 @@
   // 6. Zero-Latency Hybrid Gesture Engine & Staggered Bootstrap
   // =========================================================================
 
-  function getTouchInStage(event) {
+  function getTouchPoint(tag, event) {
     try {
       const touches = event ? event.allTouches() : null;
       const touch = touches ? touches.anyObject() : null;
-      if (!touch || !pieStage) return null;
-      const pt = touch.locationInView_(pieStage);
+      if (!touch) return null;
+      if (tag === TAG_STRIP_TOUCH && stripTouch) {
+        const lp = touch.locationInView_(stripTouch);
+        if (lp && lp.length >= 2) {
+          return [stripOriginX + Number(lp[0]), stripOriginY + Number(lp[1])];
+        }
+      }
+      const targetView = pieTouch || pieStage;
+      if (!targetView) return null;
+      const pt = touch.locationInView_(targetView);
       if (!pt || pt.length < 2) return null;
       return [Number(pt[0]), Number(pt[1])];
     } catch (_) {
@@ -1934,9 +1951,10 @@
 
     if (tag === TAG_STRIP_TOUCH) {
       justHandledPieTap = false;
-      // Zero getTouchInStage RPC on touch-down: use known trigger coordinates!
-      const sx = triggerCenterX;
-      const sy = triggerCenterY;
+      if (stripBtn) { try { stripBtn.setAlpha_(0.72); } catch (_) {} }
+      const pt = getTouchPoint(tag, event);
+      const sx = pt ? pt[0] : triggerCenterX;
+      const sy = pt ? pt[1] : triggerCenterY;
 
       touchStartX = sx;
       touchStartY = sy;
@@ -1963,7 +1981,7 @@
       });
     } else if (tag === TAG_PIE_TOUCH) {
       if (mode === "interactive") {
-        const pt = getTouchInStage(event);
+        const pt = getTouchPoint(tag, event);
         if (!pt) return;
         lastTouchX = pt[0];
         lastTouchY = pt[1];
@@ -1981,7 +1999,7 @@
 
   function handleTouchMoved(tag, event) {
     if (mode !== "drag" && mode !== "interactive") return;
-    const pt = getTouchInStage(event);
+    const pt = getTouchPoint(tag, event);
     if (!pt) return;
     lastTouchX = pt[0];
     lastTouchY = pt[1];
@@ -1999,6 +2017,7 @@
   function handleTouchEnded(tag, event) {
     pressToken += 1;
     cancelHoverTimer();
+    if (tag === TAG_STRIP_TOUCH && stripBtn) { try { stripBtn.setAlpha_(1.0); } catch (_) {} }
 
     if (tag === TAG_PIE_TOUCH && justHandledPieTap) {
       justHandledPieTap = false;
@@ -2007,7 +2026,7 @@
 
     if (mode === "picker") {
       if (tag === TAG_PIE_TOUCH) {
-        const pt = getTouchInStage(event);
+        const pt = getTouchPoint(tag, event);
         if (pt) handlePickerTap(pt[0], pt[1]);
       }
       return;
@@ -2015,7 +2034,7 @@
 
     if (mode === "drag" && tag === TAG_STRIP_TOUCH) {
       const elapsed = Date.now() - touchDownTime;
-      const pt = getTouchInStage(event);
+      const pt = getTouchPoint(tag, event);
       const moved = pt ? Math.hypot(pt[0] - touchStartX, pt[1] - touchStartY) : 0;
 
       // Tap-to-Open: flip already-open pie to interactive in 2 RPCs (no jump!).
@@ -2056,7 +2075,7 @@
     }
 
     if (mode === "interactive" && tag === TAG_PIE_TOUCH) {
-      const pt = getTouchInStage(event);
+      const pt = getTouchPoint(tag, event);
       if (pt) {
         executeInteractiveTap(pt);
       } else {
@@ -2069,6 +2088,7 @@
     pressToken += 1;
     justHandledPieTap = false;
     cancelHoverTimer();
+    if (stripBtn) { try { stripBtn.setAlpha_(1.0); } catch (_) {} }
     if (mode === "drag") {
       closePie();
     }
@@ -2077,7 +2097,7 @@
   function installMovedHook() {
     if (movedHookInstalled) return;
     movedHookInstalled = true;
-    hook("UIProgressView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
+    hook(TOUCH_VIEW_CLASS, "touchesMoved:withEvent:", function (self, orig, touches, event) {
       if (mode !== "drag" && mode !== "interactive") {
         orig(touches, event);
         return;
@@ -2105,7 +2125,7 @@
     if (hooksInstalled) return;
     hooksInstalled = true;
 
-    hook("UIProgressView", "touchesBegan:withEvent:", function (self, orig, touches, event) {
+    hook(TOUCH_VIEW_CLASS, "touchesBegan:withEvent:", function (self, orig, touches, event) {
       let tag = 0;
       try {
         tag = Number(self.tag());
@@ -2125,7 +2145,7 @@
       installMovedHook();
     }
 
-    hook("UIProgressView", "touchesEnded:withEvent:", function (self, orig, touches, event) {
+    hook(TOUCH_VIEW_CLASS, "touchesEnded:withEvent:", function (self, orig, touches, event) {
       if (mode === "idle" && !justHandledPieTap) {
         orig(touches, event);
         return;
@@ -2145,7 +2165,7 @@
       orig(touches, event);
     });
 
-    hook("UIProgressView", "touchesCancelled:withEvent:", function (self, orig, touches, event) {
+    hook(TOUCH_VIEW_CLASS, "touchesCancelled:withEvent:", function (self, orig, touches, event) {
       if (mode === "idle") {
         orig(touches, event);
         return;
