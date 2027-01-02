@@ -5,22 +5,22 @@
   {
    "id": "com.jinbadapple.icons",
    "name": "JinBadApple",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "author": "s86419549-ui",
    "description": "Animates real SpringBoard app icons (SBIconView) + snapshot clones into Bad Apple!! (or any .mp4/.mov) silhouettes with on-device AVAssetImageGenerator + CoreGraphics frame analysis, disk caching, BGM audio sync, and spring return-to-grid animation.",
    "section": "Fun",
-   "file": "packages/com.jinbadapple.icons-1.0.0.json",
-   "sha256": "caa91365615ed73f81875cac35f36dab97ea906143a36fb7e7bf54a5063ed79d"
+   "file": "packages/com.jinbadapple.icons-1.1.0.json",
+   "sha256": "59ffc4f95674d589aac15a01843693b074d248446a70b616cfbaacc6151831ae"
   },
   {
    "id": "com.jincoloricons.mosaic",
    "name": "JinColorIcons",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "author": "s86419549-ui",
-   "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, PHPicker/Files support, BGM sync, and smooth return-to-grid.",
+   "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, UIDocumentPickerViewController/Files support, BGM sync, and smooth return-to-grid.",
    "section": "Fun",
-   "file": "packages/com.jincoloricons.mosaic-1.0.0.json",
-   "sha256": "68ea4349b9be52cd01d9e44f2916871a4f62910bb7df26c3124ed1b0e0d63b12"
+   "file": "packages/com.jincoloricons.mosaic-1.1.0.json",
+   "sha256": "d5b9512e4bab29ff6f0eb3f036a946fe29ba8ec4f6632fc94c03a50aeb43b076"
   },
   {
    "id": "com.jinpie.radial",
@@ -36,12 +36,12 @@
   {
    "id": "com.jinvideo.motion",
    "name": "JinVideo",
-   "version": "1.4.0",
+   "version": "1.5.0",
    "author": "s86419549-ui",
-   "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot PHPickerViewController selection.",
+   "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot UIDocumentPickerViewController selection.",
    "section": "Customization",
-   "file": "packages/com.jinvideo.motion-1.4.0.json",
-   "sha256": "bb9db8530e1224b46af2815dbdcaa90835cafb016a918e0c9ab54d2dcb5bf845"
+   "file": "packages/com.jinvideo.motion-1.5.0.json",
+   "sha256": "269bfcd7a15eb65bfc8b0afaa9de9d4f32970a2145e3b0335c7fc73ce301ebba"
   }
  ],
  "icon": "icon.png"
