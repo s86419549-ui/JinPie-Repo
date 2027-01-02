@@ -1,169 +1,163 @@
 {
-  "id": "com.jinbeat.visualizer",
-  "name": "JinBeat",
-  "version": "1.2.0",
-  "author": "s86419549-ui",
-  "section": "Customization",
-  "description": "Apple Liquid Glass-grade real-time SpringBoard audio visualizer for iOS 27 JinSB: Z-axis aurora & wallpaper living lens, MediaRemote epicenter 3D icon wave field with live RGB halos & constellation filaments, Dock/Widget stereo x gyro rim light, Lock Screen/Switcher/CC/Notch/Dynamic Island/Volume HUD resonance, track-change Micro HUD, and optional Taptic/Torch/Brightness hardware sync.",
-  "prefs": [
-    {
-      "key": "enabled",
-      "title": "Enable JinBeat",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "preset",
-      "title": "Visual Preset",
-      "kind": "choice",
-      "default": "Epicenter Glass",
-      "options": [
-        "Epicenter Glass",
-        "Liquid Aurora",
-        "Crystal Matrix",
-        "Minimal OS Chrome",
-        "Full Symphony"
-      ]
-    },
-    {
-      "key": "audioSource",
-      "title": "Audio Analysis Source",
-      "kind": "choice",
-      "default": "Auto (MediaRemote)",
-      "options": [
-        "Auto (MediaRemote)",
-        "Microphone (Live)",
-        "Demo Beat (Test)"
-      ]
-    },
-    {
-      "key": "idleAmbient",
-      "title": "Ambient Glass Breath When Idle",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "targetFps",
-      "title": "Refresh Rate (Hz)",
-      "kind": "choice",
-      "default": "60",
-      "options": [
-        "30",
-        "60",
-        "120"
-      ]
-    },
-    {
-      "key": "masterIntensity",
-      "title": "Master Visual Intensity",
-      "kind": "slider",
-      "default": 0.75,
-      "min": 0.15,
-      "max": 1.5,
-      "step": 0.05
-    },
-    {
-      "key": "zSandwichEnabled",
-      "title": "Z-Axis Aurora & Wallpaper Living Lens",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "wallpaperBreath",
-      "title": "Wallpaper Breathing Zoom (0.0-1.2%)",
-      "kind": "slider",
-      "default": 0.7,
-      "min": 0.0,
-      "max": 1.2,
-      "step": 0.05
-    },
-    {
-      "key": "epicenterEnabled",
-      "title": "Epicenter 3D Icon Wave, Halos & Badges",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "spatialEqMode",
-      "title": "Spatial EQ Column Resonance Mode",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "constellationEnabled",
-      "title": "Chorus Constellation Filaments",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "liquidGlassEnabled",
-      "title": "Dock Caustics & Widget/Folder Gyro Rim Light",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "osChromeEnabled",
-      "title": "OS Chrome (Lock/Switcher/CC/Dots/Volume)",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "crossAppOverlay",
-      "title": "Cross-App Notch / Island / Bezel Wave",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "gesturesAndHud",
-      "title": "Swipe Wind, Spotlight Curtain & Micro HUD",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "hapticsEnabled",
-      "title": "Taptic Engine Audio Sync (Optional)",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "hapticsIntensity",
-      "title": "Taptic Intensity",
-      "kind": "slider",
-      "default": 0.55,
-      "min": 0.1,
-      "max": 1.0,
-      "step": 0.05
-    },
-    {
-      "key": "torchSyncEnabled",
-      "title": "Rear LED Torch Sync (Thermal-Guarded)",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "torchMaxLevel",
-      "title": "Torch Max Brightness Cap",
-      "kind": "slider",
-      "default": 0.35,
-      "min": 0.05,
-      "max": 0.75,
-      "step": 0.05
-    },
-    {
-      "key": "brightnessBreath",
-      "title": "Chorus Screen Brightness Breathing",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "pauseOnLowPower",
-      "title": "Auto-Pause in Low Power Mode",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "kind": "note",
-      "title": "Tip: Play any music (Apple Music, Spotify, YouTube) for automatic MediaRemote epicenter & artwork palette sync, or switch 'Audio Analysis Source' to 'Demo Beat (Test)' to preview all Liquid Glass effects immediately!"
-    }
-  ]
+    "id":  "com.jinbeat.visualizer",
+    "name":  "JinBeat",
+    "version":  "1.2.1",
+    "author":  "s86419549-ui",
+    "section":  "Customization",
+    "description":  "Apple Liquid Glass-grade real-time SpringBoard audio visualizer for iOS 27 JinSB: Z-axis aurora \u0026 wallpaper living lens, MediaRemote epicenter 3D icon wave field with live RGB halos \u0026 constellation filaments, Dock/Widget stereo x gyro rim light, Lock Screen/Switcher/CC/Notch/Dynamic Island/Volume HUD resonance, track-change Micro HUD, and optional Taptic/Torch/Brightness hardware sync.",
+    "prefs":  [
+                  {
+                      "key":  "preset",
+                      "title":  "Visual Preset",
+                      "kind":  "choice",
+                      "default":  "Epicenter Glass",
+                      "options":  [
+                                      "Epicenter Glass",
+                                      "Liquid Aurora",
+                                      "Crystal Matrix",
+                                      "Minimal OS Chrome",
+                                      "Full Symphony"
+                                  ]
+                  },
+                  {
+                      "key":  "audioSource",
+                      "title":  "Audio Analysis Source",
+                      "kind":  "choice",
+                      "default":  "Auto (MediaRemote)",
+                      "options":  [
+                                      "Auto (MediaRemote)",
+                                      "Microphone (Live)",
+                                      "Demo Beat (Test)"
+                                  ]
+                  },
+                  {
+                      "key":  "idleAmbient",
+                      "title":  "Ambient Glass Breath When Idle",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "targetFps",
+                      "title":  "Refresh Rate (Hz)",
+                      "kind":  "choice",
+                      "default":  "60",
+                      "options":  [
+                                      "30",
+                                      "60",
+                                      "120"
+                                  ]
+                  },
+                  {
+                      "key":  "masterIntensity",
+                      "title":  "Master Visual Intensity",
+                      "kind":  "slider",
+                      "default":  0.75,
+                      "min":  0.15,
+                      "max":  1.5,
+                      "step":  0.05
+                  },
+                  {
+                      "key":  "zSandwichEnabled",
+                      "title":  "Z-Axis Aurora \u0026 Wallpaper Living Lens",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "wallpaperBreath",
+                      "title":  "Wallpaper Breathing Zoom (0.0-1.2%)",
+                      "kind":  "slider",
+                      "default":  0.7,
+                      "min":  0.0,
+                      "max":  1.2,
+                      "step":  0.05
+                  },
+                  {
+                      "key":  "epicenterEnabled",
+                      "title":  "Epicenter 3D Icon Wave, Halos \u0026 Badges",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "spatialEqMode",
+                      "title":  "Spatial EQ Column Resonance Mode",
+                      "kind":  "switch",
+                      "default":  false
+                  },
+                  {
+                      "key":  "constellationEnabled",
+                      "title":  "Chorus Constellation Filaments",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "liquidGlassEnabled",
+                      "title":  "Dock Caustics \u0026 Widget/Folder Gyro Rim Light",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "osChromeEnabled",
+                      "title":  "OS Chrome (Lock/Switcher/CC/Dots/Volume)",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "crossAppOverlay",
+                      "title":  "Cross-App Notch / Island / Bezel Wave",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "gesturesAndHud",
+                      "title":  "Swipe Wind, Spotlight Curtain \u0026 Micro HUD",
+                      "kind":  "switch",
+                      "default":  true
+                  },
+                  {
+                      "key":  "hapticsEnabled",
+                      "title":  "Taptic Engine Audio Sync (Optional)",
+                      "kind":  "switch",
+                      "default":  false
+                  },
+                  {
+                      "key":  "hapticsIntensity",
+                      "title":  "Taptic Intensity",
+                      "kind":  "slider",
+                      "default":  0.55,
+                      "min":  0.1,
+                      "max":  1.0,
+                      "step":  0.05
+                  },
+                  {
+                      "key":  "torchSyncEnabled",
+                      "title":  "Rear LED Torch Sync (Thermal-Guarded)",
+                      "kind":  "switch",
+                      "default":  false
+                  },
+                  {
+                      "key":  "torchMaxLevel",
+                      "title":  "Torch Max Brightness Cap",
+                      "kind":  "slider",
+                      "default":  0.35,
+                      "min":  0.05,
+                      "max":  0.75,
+                      "step":  0.05
+                  },
+                  {
+                      "key":  "brightnessBreath",
+                      "title":  "Chorus Screen Brightness Breathing",
+                      "kind":  "switch",
+                      "default":  false
+                  },
+                  {
+                      "key":  "pauseOnLowPower",
+                      "title":  "Auto-Pause in Low Power Mode",
+                      "kind":  "switch",
+                      "default":  false
+                  },
+                  {
+                      "kind":  "note",
+                      "title":  "Tip: Play any music (Apple Music, Spotify, YouTube) for automatic MediaRemote epicenter \u0026 artwork palette sync, or switch \u0027Audio Analysis Source\u0027 to \u0027Demo Beat (Test)\u0027 to preview all Liquid Glass effects immediately!"
+                  }
+              ]
 }

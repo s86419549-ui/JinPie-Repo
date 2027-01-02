@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.2.1";
   const TAG_EDGE_WIN = 4990101;
   const TAG_HUD_WIN = 4990102;
   const WIN_LEVEL_EDGE = 10000015.0;
@@ -203,7 +203,7 @@
     const presetName = String(getPref("preset", "Epicenter Glass"));
     const preset = PRESETS[presetName] || PRESETS["Epicenter Glass"];
     cfg = {
-      enabled: parseBool(getPref("enabled", true), true),
+      enabled: true,
       presetName: presetName,
       preset: preset,
       audioSource: String(getPref("audioSource", "Auto (MediaRemote)")),
@@ -355,8 +355,7 @@
         const AVAudioSession = getCls("AVAudioSession");
         const AVAudioRecorder = getCls("AVAudioRecorder");
         const NSURL = getCls("NSURL");
-        const NSMutableDictionary = getCls("NSMutableDictionary");
-        if (!AVAudioSession || !AVAudioRecorder || !NSURL || !NSMutableDictionary) return;
+        if (!AVAudioSession || !AVAudioRecorder || !NSURL) return;
         const sess = AVAudioSession.sharedInstance();
         try {
           // PlayAndRecord + MixWithOthers so we never interrupt music playback
@@ -364,10 +363,11 @@
           sess.setActive_error_(true, null);
         } catch (_) {}
         const url = NSURL.fileURLWithPath_("/dev/null");
-        const settings = NSMutableDictionary.dictionary();
-        settings.setObject_forKey_(1819304813, "AVFormatIDKey");
-        settings.setObject_forKey_(44100.0, "AVSampleRateKey");
-        settings.setObject_forKey_(2, "AVNumberOfChannelsKey");
+        const settings = {
+          AVFormatIDKey: 1819304813,
+          AVSampleRateKey: 44100.0,
+          AVNumberOfChannelsKey: 2,
+        };
         micRecorder = AVAudioRecorder.alloc().initWithURL_settings_error_(url, settings, null);
         if (micRecorder) {
           micRecorder.setMeteringEnabled_(true);
@@ -2095,8 +2095,8 @@
         lastFrameMs = nowMs;
 
         const lp = isLowPowerActive();
-        if (!isActive || !cfg.enabled || lp) {
-          const reason = !isActive ? "switchedOff" : (!cfg.enabled ? "prefDisabled" : "lowPowerMode");
+        if (!isActive || lp) {
+          const reason = !isActive ? "switchedOff" : "lowPowerMode";
           if (!paused || reason !== lastPauseReason) {
             paused = true;
             lastPauseReason = reason;
