@@ -1,4 +1,4 @@
-// JinPie v1.4.1 - Ultra-Low-RPC Multi-Page Radial Pie Launcher for iOS 27 JinSB.
+// JinPie v1.4.2 - Ultra-Low-RPC Multi-Page Radial Pie Launcher for iOS 27 JinSB.
 // Built strictly against verified 34306/jinsb Script.m / Hook.m runtime APIs.
 // Globals used: cls, hook, views, after, every, pref, onPrefs, onSwitch, whenGone, log, device.
 // No Objective-C blocks (@?) are passed from JS.
@@ -17,7 +17,7 @@
   // 1. Constants, Config & Cached ObjC Singletons / Palette
   // =========================================================================
 
-  const VERSION = "1.4.1";
+  const VERSION = "1.4.2";
 
   const TAG_STRIP_WIN = 4870145;
   const TAG_PIE_WIN = 4870146;
@@ -885,16 +885,24 @@
     return [W / 2 + x - w / 2, H / 2 + y - h / 2, w, h];
   }
 
-  const TOUCH_VIEW_CLASS = "UICollectionReusableView";
+  const TOUCH_VIEW_CLASS = "UITableViewHeaderFooterView";
 
   function makeTouchReceiver(tag, frame) {
-    // UICollectionReusableView is a plain UIView subclass with zero height clamping
-    // (unlike UIProgressView which clamps height to 4pt) and zero SpringBoard conflicts.
+    // UITableViewHeaderFooterView is a leaf UIView subclass: zero height clamping
+    // (unlike UIProgressView) and NOT a superclass of UICollectionViewCell (unlike UICollectionReusableView),
+    // preventing unintended Mach exception traps on SpringBoard collection views.
     const v = getCls(TOUCH_VIEW_CLASS).alloc().initWithFrame_(frame);
     v.setTag_(tag);
     v.setBackgroundColor_(cachedColors.touchHitBg);
     v.setUserInteractionEnabled_(true);
     v.setOpaque_(false);
+    try {
+      const cv = v.contentView();
+      if (cv) {
+        cv.setBackgroundColor_(cachedColors.clear);
+        cv.setUserInteractionEnabled_(false);
+      }
+    } catch (_) {}
     try {
       v.setMultipleTouchEnabled_(false);
       v.setExclusiveTouch_(true);
@@ -2227,7 +2235,7 @@
   }
 
   function prewarmStaggered() {
-    after(0.9, function () {
+    after(1.5, function () {
       try {
         if (!stripWin) refreshOverlay("delayed");
         if (ensurePieWindow()) {
@@ -2250,7 +2258,7 @@
             }
           } catch (_) {}
         });
-      })(subKeys[i], 1.6 + i * 0.55);
+      })(subKeys[i], 2.4 + i * 0.85);
     }
   }
 

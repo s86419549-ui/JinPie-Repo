@@ -5,12 +5,12 @@
   {
    "id": "com.jinpie.radial",
    "name": "JinPie",
-   "version": "1.4.1",
+   "version": "1.4.2",
    "author": "s86419549-ui",
    "description": "Ultra-fast multi-page AutoHotPie radial launcher: 1-RPC open/close, 3-RPC sub-pie switching, zero touchesMoved Mach traps, zero blur, and instant tap-to-launch.",
    "section": "Launcher",
-   "file": "packages/com.jinpie.radial-1.4.1.json",
-   "sha256": "66e152c8d1b46e2a32f3c8d751ab97de44a1f382b2b6ef52808a9130993b3c92",
+   "file": "packages/com.jinpie.radial-1.4.2.json",
+   "sha256": "46fc75773286d3bbe9ae221f298d17723b403b208fa01239c5957c5096fa981a",
    "icon": "icons/com.jinpie.radial.png"
   }
  ],
