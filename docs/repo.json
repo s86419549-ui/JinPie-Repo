@@ -16,12 +16,12 @@
   {
    "id": "com.jinvideo.motion",
    "name": "JinVideo",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "author": "s86419549-ui",
-   "description": "Set looping videos with audio on Home Screen wallpaper, Lock Screen wallpaper (independently), and iOS Keyboard (Emoji, Japanese Romaji, English(Japan) separately).",
+   "description": "Ultra-smooth hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (zero-flash preloaded switching between Emoji, Japanese Romaji, and English(Japan)).",
    "section": "Customization",
-   "file": "packages/com.jinvideo.motion-1.0.0.json",
-   "sha256": "6772580d41e40bfcb8875fe719aa3988d52d2d0acd382b28f1343c638ea90f95"
+   "file": "packages/com.jinvideo.motion-1.1.0.json",
+   "sha256": "662c957a86a390bedb5eddf7082675d512cdd24af2e797799a547dbe3e0b6488"
   }
  ],
  "icon": "icon.png"
