@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.3.2";
+  const VERSION = "1.3.3";
   const TAG_STAGE = 4990301;
   const TAG_HUD = 4990302;
   const TAG_PICKER_WIN = 4990303;
@@ -897,42 +897,129 @@
     return cachedRGBColorSpace;
   }
 
+  function readPtrFrom8ByteData(nsData) {
+    try {
+      if (!nsData || !nsData.base64EncodedStringWithOptions_) return 0n;
+      const b = decodeBase64ToBytes(String(nsData.base64EncodedStringWithOptions_(0)));
+      if (!b || b.length < 8) return 0n;
+      let p = 0n;
+      for (let i = 7; i >= 0; i--) p = (p << 8n) | BigInt(b[i]);
+      return p;
+    } catch (_) {
+      return 0n;
+    }
+  }
+
+  function readNSErrorFromBox(errBox, tools) {
+    try {
+      const errPtr = readPtrFrom8ByteData(errBox);
+      if (!errPtr || !tools || !tools.wrap || !tools.nativeAt) return "";
+      const errObj = tools.wrap(tools.nativeAt(errPtr));
+      if (!errObj) return "ptr=0x" + errPtr.toString(16);
+      let dom = "", code = "", desc = "";
+      try { dom = String(errObj.domain()); } catch (_) {}
+      try { code = String(errObj.code()); } catch (_) {}
+      try { desc = String(errObj.localizedDescription()); } catch (_) {}
+      return (dom || "NSError") + "(" + code + "): " + desc;
+    } catch (e) {
+      return "errReadFail:" + String(e);
+    }
+  }
+
+  function countNonZeroSamplePixels(bytes, w, h, bpr, bpp, isBGRA) {
+    if (!bytes || bytes.length < 4) return { nz: 0, rgb: "0,0,0" };
+    let nz = 0;
+    let sr = 0, sg = 0, sb = 0, sc = 0;
+    const stepY = Math.max(1, Math.floor(h / 8));
+    const stepX = Math.max(1, Math.floor(w / 8));
+    for (let y = 0; y < h; y += stepY) {
+      const rowOff = y * bpr;
+      for (let x = 0; x < w; x += stepX) {
+        const idx = rowOff + x * bpp;
+        if (idx + 2 >= bytes.length) continue;
+        const r = isBGRA ? bytes[idx + 2] : bytes[idx];
+        const g = bytes[idx + 1];
+        const b = isBGRA ? bytes[idx] : bytes[idx + 2];
+        const a = bpp >= 4 ? bytes[idx + 3] : 255;
+        if (r > 0 || g > 0 || b > 0 || a > 0) nz++;
+        sr += r; sg += g; sb += b; sc++;
+      }
+    }
+    const avg = sc > 0 ? (Math.round(sr / sc) + "," + Math.round(sg / sc) + "," + Math.round(sb / sc)) : "0,0,0";
+    return { nz: nz, rgb: avg };
+  }
+
+  let cachedCIFormatRGBA8 = null;
+  function getCIFormatRGBA8(tools) {
+    if (cachedCIFormatRGBA8 !== null) return cachedCIFormatRGBA8;
+    cachedCIFormatRGBA8 = 266; // iOS ARM64 default kCIFormatRGBA8
+    try {
+      const symPtr = tools.F ? tools.F("kCIFormatRGBA8") : 0n;
+      const NSData = getCls("NSData");
+      if (symPtr && NSData && Number(symPtr) < 9007199254740992) {
+        const d = NSData.dataWithBytes_length_(Number(symPtr), 4);
+        const b = d ? decodeBase64ToBytes(String(d.base64EncodedStringWithOptions_(0))) : null;
+        if (b && b.length >= 4) {
+          cachedCIFormatRGBA8 = (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) | 0;
+        }
+      }
+    } catch (_) {}
+    return cachedCIFormatRGBA8;
+  }
+
   // Rasterize ANY CGImageRef (including iOS IOSurface-backed AVAssetImageGenerator frames & icon snapshots)
-  // into a compact RGBA8 byte buffer via CGBitmapContext + UIGraphicsPushContext + UIImage.drawInRect:.
-  // Note: UIImage.drawInRect: in an unflipped CGBitmapContext writes row 0 at bottom, so flippedY=true.
-  function rasterizeCGImageToRGBA(cgImgRef, targetW, targetH) {
+  // into a compact RGBA8 byte buffer via:
+  //   Path 1: CGBitmapContext + UIGraphicsPushContext + UIImage.drawInRect:
+  //   Path 2: CoreImage CIContext.render:toBitmap:rowBytes:bounds:format:colorSpace:
+  //   Path 3: Direct CGDataProviderCopyData fallback
+  function rasterizeCGImageToRGBA(cgImgRef, targetW, targetH, diag) {
     const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
+    if (diag) {
+      diag.hasTools = !!(tools && typeof tools.C === "function");
+      diag.cgType = typeof cgImgRef;
+      diag.path = "none";
+    }
     if (!tools || typeof tools.C !== "function" || !cgImgRef) return null;
     const cgPtr = toRawPtr(cgImgRef, tools);
+    if (diag) diag.cgHex = "0x" + cgPtr.toString(16);
     if (!cgPtr) return null;
 
     let srcW = 0, srcH = 0;
     try {
       srcW = Number(tools.C("CGImageGetWidth", cgPtr));
       srcH = Number(tools.C("CGImageGetHeight", cgPtr));
-    } catch (_) {}
+    } catch (e) {
+      if (diag) diag.dimErr = String(e);
+    }
+    if (diag) { diag.srcW = srcW; diag.srcH = srcH; }
     if (srcW <= 0 || srcH <= 0) return null;
 
     const w = Math.max(1, targetW || srcW);
     const h = Math.max(1, targetH || srcH);
     const bpr = w * 4;
+    const NSMutableData = getCls("NSMutableData");
+    const UIImage = getCls("UIImage");
+    const csPtr = getDeviceRGBColorSpace(tools);
+    if (diag) diag.csHex = "0x" + csPtr.toString(16);
 
+    // Path 1: CGBitmapContext + UIGraphicsPushContext + UIImage.drawInRect:
     let ctxPtr = 0n;
     let pushed = false;
     try {
-      const NSMutableData = getCls("NSMutableData");
-      const UIImage = getCls("UIImage");
-      const csPtr = getDeviceRGBColorSpace(tools);
       if (NSMutableData && UIImage && csPtr) {
         const bufData = NSMutableData.dataWithLength_(bpr * h);
-        const rawBufPtr = bufData ? toRawPtr(bufData.mutableBytes(), tools) : 0n;
+        const rawBufRef = bufData ? bufData.mutableBytes() : null;
+        const rawBufPtr = toRawPtr(rawBufRef, tools);
+        if (diag) diag.bufHex = "0x" + rawBufPtr.toString(16);
         if (rawBufPtr) {
-          // kCGImageAlphaPremultipliedLast (1) | kCGBitmapByteOrder32Big (0x4000) => guaranteed [R, G, B, A]
-          const binfo = BigInt(1 | 0x4000);
-          ctxPtr = tools.C("CGBitmapContextCreate", rawBufPtr, BigInt(w), BigInt(h), 8n, BigInt(bpr), csPtr, binfo);
+          const binfoCandidates = [BigInt(1 | 0x4000), 1n, 5n];
+          for (let bi = 0; bi < binfoCandidates.length && !ctxPtr; bi++) {
+            ctxPtr = tools.C("CGBitmapContextCreate", rawBufPtr, BigInt(w), BigInt(h), 8n, BigInt(bpr), csPtr, binfoCandidates[bi]);
+          }
+          if (diag) diag.ctxHex = "0x" + ctxPtr.toString(16);
           if (ctxPtr) {
-            // Pass original cgImgRef (Number or Pointer) to ObjC UIImage.imageWithCGImage_!
             const uiImg = UIImage.imageWithCGImage_(cgImgRef);
+            if (diag) diag.uiImg = !!(uiImg && uiImg.drawInRect_);
             if (uiImg && uiImg.drawInRect_) {
               tools.C("UIGraphicsPushContext", ctxPtr);
               pushed = true;
@@ -940,7 +1027,10 @@
               tools.C("UIGraphicsPopContext");
               pushed = false;
               const bytes = decodeBase64ToBytes(String(bufData.base64EncodedStringWithOptions_(0)));
-              if (bytes && bytes.length >= bpr * h) {
+              const stat = countNonZeroSamplePixels(bytes, w, h, bpr, 4, false);
+              if (diag) { diag.bLen = bytes ? bytes.length : 0; diag.nzPx = stat.nz; diag.sampleRGB = stat.rgb; }
+              if (bytes && bytes.length >= bpr * h && stat.nz > 0) {
+                if (diag) diag.path = "bitmap";
                 return { bytes: bytes, w: w, h: h, bpr: bpr, bpp: 4, isBGRA: false, flippedY: true, srcW: srcW, srcH: srcH };
               }
             }
@@ -948,17 +1038,51 @@
         }
       }
     } catch (e) {
-      safeLog("rasterize error:", e);
+      if (diag) diag.p1Err = String(e);
+      safeLog("rasterize p1 error:", e);
     } finally {
       if (pushed) { try { tools.C("UIGraphicsPopContext"); } catch (_) {} }
       if (ctxPtr) { try { tools.C("CGContextRelease", ctxPtr); } catch (_) {} }
     }
 
-    // Fallback: direct CGDataProviderCopyData (for non-IOSurface CGImages)
+    // Path 2: CoreImage CIContext (handles IOSurface / HDR / HEVC frames reliably)
+    try {
+      const CIImage = getCls("CIImage");
+      const CIContext = getCls("CIContext");
+      if (NSMutableData && CIImage && CIContext && csPtr && Number(csPtr) < 9007199254740992) {
+        let ciImg = CIImage.imageWithCGImage_(cgImgRef);
+        if (ciImg) {
+          if (ciImg.imageByApplyingTransform_) {
+            const sx = w / Math.max(1, srcW);
+            const sy = h / Math.max(1, srcH);
+            ciImg = ciImg.imageByApplyingTransform_([sx, 0, 0, sy, 0, 0]);
+          }
+          const ciCtx = CIContext.contextWithOptions_(null);
+          const bufData2 = NSMutableData.dataWithLength_(bpr * h);
+          const rawBufRef2 = bufData2 ? bufData2.mutableBytes() : null;
+          if (ciCtx && rawBufRef2 && ciCtx.render_toBitmap_rowBytes_bounds_format_colorSpace_) {
+            const fmt = getCIFormatRGBA8(tools);
+            ciCtx.render_toBitmap_rowBytes_bounds_format_colorSpace_(ciImg, rawBufRef2, bpr, [0, 0, w, h], fmt, Number(csPtr));
+            const bytes2 = decodeBase64ToBytes(String(bufData2.base64EncodedStringWithOptions_(0)));
+            const stat2 = countNonZeroSamplePixels(bytes2, w, h, bpr, 4, false);
+            if (diag) { diag.ciLen = bytes2 ? bytes2.length : 0; diag.ciNz = stat2.nz; diag.ciRGB = stat2.rgb; }
+            if (bytes2 && bytes2.length >= bpr * h && stat2.nz > 0) {
+              if (diag) diag.path = "ci";
+              return { bytes: bytes2, w: w, h: h, bpr: bpr, bpp: 4, isBGRA: false, flippedY: true, srcW: srcW, srcH: srcH };
+            }
+          }
+        }
+      }
+    } catch (e2) {
+      if (diag) diag.p2Err = String(e2);
+    }
+
+    // Path 3: Direct CGDataProviderCopyData (for non-IOSurface CGImages)
     let cfDataPtr = 0n;
     try {
       const sbpr = Number(tools.C("CGImageGetBytesPerRow", cgPtr));
       const sbpp = Math.max(1, Number(tools.C("CGImageGetBitsPerPixel", cgPtr)) >> 3);
+      if (diag) { diag.sbpr = sbpr; diag.sbpp = sbpp; }
       if (sbpr <= 0) return null;
       let isBGRA = false;
       try {
@@ -968,23 +1092,26 @@
       const prov = tools.C("CGImageGetDataProvider", cgPtr);
       if (!prov) return null;
       cfDataPtr = tools.C("CGDataProviderCopyData", prov);
+      if (diag) diag.cfDataHex = "0x" + cfDataPtr.toString(16);
       if (!cfDataPtr) return null;
       const nsData = tools.wrap(tools.nativeAt(cfDataPtr));
       const bytes = decodeBase64ToBytes(String(nsData.base64EncodedStringWithOptions_(0)));
+      const stat3 = countNonZeroSamplePixels(bytes, srcW, srcH, sbpr, sbpp, isBGRA);
+      if (diag) { diag.p3Len = bytes ? bytes.length : 0; diag.p3Nz = stat3.nz; diag.p3RGB = stat3.rgb; diag.path = "provider"; }
       return { bytes: bytes, w: srcW, h: srcH, bpr: sbpr, bpp: sbpp, isBGRA: isBGRA, flippedY: false, srcW: srcW, srcH: srcH };
-    } catch (_) {
+    } catch (e3) {
+      if (diag) diag.p3Err = String(e3);
       return null;
     } finally {
       try { if (cfDataPtr) tools.C("CFRelease", cfDataPtr); } catch (_) {}
     }
   }
 
-  function averageRGBFromCGImage(cgImgRef) {
+  function averageRGBFromCGImage(cgImgRef, diag) {
     try {
-      const img = rasterizeCGImageToRGBA(cgImgRef, 16, 16);
+      const img = rasterizeCGImageToRGBA(cgImgRef, 16, 16, diag);
       if (!img || !img.bytes) return null;
       const w = img.w, h = img.h, bpr = img.bpr, bpp = img.bpp, bytes = img.bytes, isBGRA = img.isBGRA;
-      // Sample center 70% of icon (ignoring transparent rounded corners).
       const x0 = Math.floor(w * 0.15), x1 = Math.ceil(w * 0.85);
       const y0 = Math.floor(h * 0.15), y1 = Math.ceil(h * 0.85);
       const stepX = Math.max(1, Math.floor((x1 - x0) / 8));
@@ -1013,9 +1140,10 @@
     }
   }
 
+  let iconDiagLogged = false;
   function extractIconRepresentativeRGB(iconView, fallbackIndex) {
+    const diag = (!iconDiagLogged && fallbackIndex === 0) ? {} : null;
     try {
-      // Try real SBIconView image accessors first (iconImageSnapshot / _iconImageView.image).
       let uiImg = null;
       if (iconView.iconImageSnapshot) {
         try { uiImg = iconView.iconImageSnapshot(); } catch (_) {}
@@ -1027,13 +1155,26 @@
           if (!uiImg && imgView && imgView.image) uiImg = imgView.image();
         } catch (_) {}
       }
+      if (diag) diag.hasUiImg = !!uiImg;
       if (uiImg && uiImg.CGImage) {
-        const rgb = averageRGBFromCGImage(uiImg.CGImage());
+        const cg = uiImg.CGImage();
+        const rgb = averageRGBFromCGImage(cg, diag);
+        if (diag) {
+          iconDiagLogged = true;
+          safeLog("icon 0 diag: " + JSON.stringify(diag) + " rgb=" + (rgb ? rgb.join(",") : "fallback"));
+        }
         if (rgb) return rgb;
+      } else if (diag) {
+        iconDiagLogged = true;
+        safeLog("icon 0 diag: " + JSON.stringify(diag) + " rgb=fallback");
       }
-    } catch (_) {}
+    } catch (e) {
+      if (diag) {
+        iconDiagLogged = true;
+        safeLog("icon 0 diag err: " + String(e));
+      }
+    }
 
-    // Deterministic spread fallback only if CGImage couldn't be read directly.
     const h = (fallbackIndex * 137.508) % 360;
     const rad = h * Math.PI / 180;
     return [
@@ -1149,82 +1290,86 @@
     return "PC"; // 中央クロップ（正立・縦全画面）
   }
 
+  // Shared pixel-buffer -> cols x rows mosaic solver (used by both CGImage and AVAssetReader CVPixelBuffer).
+  function analyzePixelBuffer(img, cols, rows, palette, allowDual, portraitTag) {
+    if (!img || !img.bytes) return null;
+    const w = img.w, h = img.h, bpr = img.bpr, bpp = img.bpp, bytes = img.bytes;
+    const isBGRA = !!img.isBGRA, flippedY = !!img.flippedY;
+    const srcW = img.srcW || w, srcH = img.srcH || h;
+    const frameIsLandscape = srcW > srcH * 1.05;
+    const useRotate = frameIsLandscape && portraitTag === "PR";
+    const useCenterCrop = frameIsLandscape && portraitTag === "PC";
+
+    let cropX0 = 0, cropW = w;
+    if (useCenterCrop) {
+      const srcAspect = srcW / Math.max(1, srcH);
+      const targetAspect = cols / Math.max(1, rows);
+      const frac = Math.max(0.15, Math.min(1.0, targetAspect / srcAspect));
+      cropW = Math.max(1, Math.min(w, Math.round(w * frac)));
+      cropX0 = Math.floor((w - cropW) * 0.5);
+    }
+
+    const out = new Array(cols * rows * 3);
+    let k = 0;
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        let px, py;
+        if (useRotate) {
+          px = Math.min(w - 1, Math.max(0, Math.floor((gy + 0.5) * w / rows)));
+          py = Math.min(h - 1, Math.max(0, Math.floor((cols - 1 - gx + 0.5) * h / cols)));
+        } else if (useCenterCrop) {
+          px = Math.min(w - 1, Math.max(0, cropX0 + Math.floor((gx + 0.5) * cropW / cols)));
+          py = Math.min(h - 1, Math.max(0, Math.floor((gy + 0.5) * h / rows)));
+        } else {
+          px = Math.min(w - 1, Math.max(0, Math.floor((gx + 0.5) * w / cols)));
+          py = Math.min(h - 1, Math.max(0, Math.floor((gy + 0.5) * h / rows)));
+        }
+
+        let sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (let oy = 0; oy <= 1; oy++) {
+          const logicalY = Math.min(h - 1, py + oy);
+          const sy = flippedY ? (h - 1 - logicalY) : logicalY;
+          const rowOff = sy * bpr;
+          for (let ox = 0; ox <= 1; ox++) {
+            const sx = Math.min(w - 1, px + ox);
+            const idx = rowOff + sx * bpp;
+            if (idx + 2 >= bytes.length) continue;
+            if (isBGRA) {
+              sb += bytes[idx]; sg += bytes[idx + 1]; sr += bytes[idx + 2];
+            } else {
+              sr += bytes[idx]; sg += bytes[idx + 1]; sb += bytes[idx + 2];
+            }
+            cnt++;
+          }
+        }
+        const r = cnt > 0 ? Math.round(sr / cnt) : 0;
+        const g = cnt > 0 ? Math.round(sg / cnt) : 0;
+        const b = cnt > 0 ? Math.round(sb / cnt) : 0;
+
+        const solved = solveBestDualIcon(r, g, b, palette, allowDual);
+        out[k++] = solved[0];
+        out[k++] = solved[1];
+        out[k++] = solved[2];
+      }
+    }
+    return out;
+  }
+
   // Sample a video frame CGImage into a cols x rows grid of (baseIdx, overlayIdx, alpha100) triples.
-  // Automatically converts landscape frames (w > h) into portrait via center-crop or 90-deg rotation,
-  // and handles iOS ARM64 BGRA vs RGBA pixel byte order accurately.
-  function analyzeFrameCGImage(cgImgRef, cols, rows, palette, allowDual, portraitTag) {
+  function analyzeFrameCGImage(cgImgRef, cols, rows, palette, allowDual, portraitTag, diag) {
     const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
     if (!tools || typeof tools.C !== "function" || !cgImgRef) return null;
     const cgPtr = toRawPtr(cgImgRef, tools);
     if (!cgPtr) return null;
 
     try {
-      // Rasterize directly to a compact 2x-grid buffer (works on IOSurface-backed video frames!).
       const sampleW = Math.max(24, cols * 2);
       const sampleH = Math.max(24, rows * 2);
-      const img = rasterizeCGImageToRGBA(cgImgRef, sampleW, sampleH);
+      const img = rasterizeCGImageToRGBA(cgImgRef, sampleW, sampleH, diag);
       if (!img || !img.bytes) return null;
-
-      const w = img.w, h = img.h, bpr = img.bpr, bpp = img.bpp, bytes = img.bytes;
-      const isBGRA = img.isBGRA, flippedY = img.flippedY;
-      const frameIsLandscape = img.srcW > img.srcH * 1.05;
-      const useRotate = frameIsLandscape && portraitTag === "PR";
-      const useCenterCrop = frameIsLandscape && portraitTag === "PC";
-
-      let cropX0 = 0, cropW = w;
-      if (useCenterCrop) {
-        const srcAspect = img.srcW / Math.max(1, img.srcH);
-        const targetAspect = cols / Math.max(1, rows);
-        const frac = Math.max(0.15, Math.min(1.0, targetAspect / srcAspect));
-        cropW = Math.max(1, Math.min(w, Math.round(w * frac)));
-        cropX0 = Math.floor((w - cropW) * 0.5);
-      }
-
-      const out = new Array(cols * rows * 3);
-      let k = 0;
-      for (let gy = 0; gy < rows; gy++) {
-        for (let gx = 0; gx < cols; gx++) {
-          let px, py;
-          if (useRotate) {
-            px = Math.min(w - 1, Math.max(0, Math.floor((gy + 0.5) * w / rows)));
-            py = Math.min(h - 1, Math.max(0, Math.floor((cols - 1 - gx + 0.5) * h / cols)));
-          } else if (useCenterCrop) {
-            px = Math.min(w - 1, Math.max(0, cropX0 + Math.floor((gx + 0.5) * cropW / cols)));
-            py = Math.min(h - 1, Math.max(0, Math.floor((gy + 0.5) * h / rows)));
-          } else {
-            px = Math.min(w - 1, Math.max(0, Math.floor((gx + 0.5) * w / cols)));
-            py = Math.min(h - 1, Math.max(0, Math.floor((gy + 0.5) * h / rows)));
-          }
-
-          let sr = 0, sg = 0, sb = 0, cnt = 0;
-          for (let oy = 0; oy <= 1; oy++) {
-            const logicalY = Math.min(h - 1, py + oy);
-            const sy = flippedY ? (h - 1 - logicalY) : logicalY;
-            const rowOff = sy * bpr;
-            for (let ox = 0; ox <= 1; ox++) {
-              const sx = Math.min(w - 1, px + ox);
-              const idx = rowOff + sx * bpp;
-              if (idx + 2 >= bytes.length) continue;
-              if (isBGRA) {
-                sb += bytes[idx]; sg += bytes[idx + 1]; sr += bytes[idx + 2];
-              } else {
-                sr += bytes[idx]; sg += bytes[idx + 1]; sb += bytes[idx + 2];
-              }
-              cnt++;
-            }
-          }
-          const r = cnt > 0 ? Math.round(sr / cnt) : 0;
-          const g = cnt > 0 ? Math.round(sg / cnt) : 0;
-          const b = cnt > 0 ? Math.round(sb / cnt) : 0;
-
-          const solved = solveBestDualIcon(r, g, b, palette, allowDual);
-          out[k++] = solved[0];
-          out[k++] = solved[1];
-          out[k++] = solved[2];
-        }
-      }
-      return out;
+      return analyzePixelBuffer(img, cols, rows, palette, allowDual, portraitTag);
     } catch (e) {
+      if (diag) diag.analyzeErr = String(e);
       safeLog("frame analyze error:", e);
       return null;
     } finally {
@@ -1786,6 +1931,151 @@
       let idx = 0;
       showHud(prefix + "0% (0/" + totalFrames + ")");
 
+      function finishAnalysis() {
+        isAnalyzing = false;
+        updateControlBarState();
+        const data = {
+          version: VERSION,
+          fps: fps,
+          duration: durationSec,
+          cols: cols,
+          rows: rows,
+          portraitMode: portraitTag,
+          landscapeConverted: willConvertPortrait,
+          frames: frames
+        };
+        writeTextFile(cachePath, JSON.stringify(data));
+        if (autoPlayAfter) {
+          showHud(willConvertPortrait ? "縦変換・解析完了！再生開始" : "解析完了！再生開始");
+          after(0.8, hideHud);
+          beginPlayback(data);
+        } else {
+          showHud(willConvertPortrait ? "縦変換・解析完了！▶ 再生 でスタートできます" : "解析完了！▶ 再生 でスタートできます");
+          after(2.8, hideHud);
+        }
+      }
+
+      // Fallback decoder: AVAssetReader + AVAssetReaderTrackOutput (32BGRA CPU pixel buffer)
+      function startAssetReaderFallback() {
+        const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
+        const AVAssetReader = getCls("AVAssetReader");
+        const AVAssetReaderTrackOutput = getCls("AVAssetReaderTrackOutput");
+        const NSDictionary = getCls("NSDictionary");
+        const NSNumber = getCls("NSNumber");
+        const NSMutableData = getCls("NSMutableData");
+        const NSData = getCls("NSData");
+        if (!tools || !AVAssetReader || !AVAssetReaderTrackOutput || !NSDictionary || !NSNumber || !NSData) {
+          safeLog("AVAssetReader fallback unavailable: missing classes");
+          return false;
+        }
+        try {
+          const tracks = asset.tracksWithMediaType_("vide");
+          const track = (tracks && tracks.length > 0) ? tracks[0] : null;
+          if (!track) { safeLog("AVAssetReader fallback: no video track"); return false; }
+          const errBox = NSMutableData ? NSMutableData.dataWithLength_(8) : null;
+          const errRef = errBox ? errBox.mutableBytes() : null;
+          const reader = AVAssetReader.assetReaderWithAsset_error_(asset, errRef);
+          if (!reader) {
+            safeLog("AVAssetReader init failed: " + readNSErrorFromBox(errBox, tools));
+            return false;
+          }
+          // kCVPixelFormatType_32BGRA = 0x42475241 = 1111970369
+          const settings = NSDictionary.dictionaryWithObject_forKey_(NSNumber.numberWithUnsignedInt_(1111970369), "PixelFormatType");
+          const output = AVAssetReaderTrackOutput.assetReaderTrackOutputWithTrack_outputSettings_(track, settings);
+          if (!output) { safeLog("AVAssetReaderTrackOutput init failed"); return false; }
+          try { output.setAlwaysCopiesSampleData_(false); } catch (_) {}
+          reader.addOutput_(output);
+          const started = !!reader.startReading();
+          if (!started) {
+            let rErr = "";
+            try { const eo = reader.error(); if (eo) rErr = String(eo.localizedDescription()); } catch (_) {}
+            safeLog("AVAssetReader startReading=false status=" + String(reader.status()) + " err=" + rErr);
+            return false;
+          }
+          safeLog("AVAssetReader fallback started OK! decoding BGRA stream...");
+          frames.length = 0;
+          let targetIdx = 0;
+          let sampleCount = 0;
+          let lastArr = null;
+          let loggedFirst = false;
+          const nomFps = (track.nominalFrameRate && Number(track.nominalFrameRate()) > 1) ? Number(track.nominalFrameRate()) : 30.0;
+          const stride = Math.max(1, Math.round(nomFps / Math.max(1, fps)));
+
+          function stepReaderChunk() {
+            if (token !== analysisToken) {
+              try { reader.cancelReading(); } catch (_) {}
+              isAnalyzing = false;
+              updateControlBarState();
+              hideHud();
+              return;
+            }
+            let processedThisTick = 0;
+            while (targetIdx < totalFrames && processedThisTick < 8) {
+              const sbRef = output.copyNextSampleBuffer();
+              const sbPtr = toRawPtr(sbRef, tools);
+              if (!sbPtr) break;
+              try {
+                const needThis = (sampleCount % stride === 0);
+                sampleCount++;
+                if (needThis) {
+                  processedThisTick++;
+                  const pbPtr = tools.C("CMSampleBufferGetImageBuffer", sbPtr);
+                  let arr = null;
+                  if (pbPtr) {
+                    tools.C("CVPixelBufferLockBaseAddress", pbPtr, 1n);
+                    try {
+                      const pw = Number(tools.C("CVPixelBufferGetWidth", pbPtr));
+                      const ph = Number(tools.C("CVPixelBufferGetHeight", pbPtr));
+                      const pbpr = Number(tools.C("CVPixelBufferGetBytesPerRow", pbPtr));
+                      const basePtr = tools.C("CVPixelBufferGetBaseAddress", pbPtr);
+                      if (pw > 0 && ph > 0 && pbpr > 0 && basePtr && Number(basePtr) < 9007199254740992) {
+                        const rawNs = NSData.dataWithBytes_length_(Number(basePtr), pbpr * ph);
+                        const rawBytes = rawNs ? decodeBase64ToBytes(String(rawNs.base64EncodedStringWithOptions_(0))) : null;
+                        if (rawBytes && rawBytes.length >= pbpr * ph) {
+                          const imgObj = { bytes: rawBytes, w: pw, h: ph, bpr: pbpr, bpp: 4, isBGRA: true, flippedY: false, srcW: pw, srcH: ph };
+                          arr = analyzePixelBuffer(imgObj, cols, rows, palette, cfg.dualBlend, portraitTag);
+                          if (!loggedFirst) {
+                            loggedFirst = true;
+                            const st = countNonZeroSamplePixels(rawBytes, pw, ph, pbpr, 4, true);
+                            const uq = new Set();
+                            if (arr) { for (let u = 0; u < arr.length; u += 3) uq.add(arr[u]); }
+                            safeLog("AVAssetReader frame 0 OK: buf=" + pw + "x" + ph + " bpr=" + pbpr + " nzPx=" + st.nz + " rgb=" + st.rgb + " uniqueIcons=" + uq.size);
+                          }
+                        }
+                      }
+                    } finally {
+                      try { tools.C("CVPixelBufferUnlockBaseAddress", pbPtr, 1n); } catch (_) {}
+                    }
+                  }
+                  if (arr) lastArr = arr;
+                  frames.push(arr || lastArr || new Array(cols * rows * 3).fill(0));
+                  targetIdx++;
+                }
+              } finally {
+                try { tools.C("CFRelease", sbPtr); } catch (_) {}
+              }
+            }
+            const pct = Math.round((targetIdx / totalFrames) * 100);
+            showHud(prefix + pct + "% (" + targetIdx + "/" + totalFrames + ")");
+            const status = Number(reader.status());
+            if (targetIdx < totalFrames && status === 1 && processedThisTick > 0) {
+              after(0.01, stepReaderChunk);
+            } else {
+              while (frames.length < totalFrames) {
+                frames.push(lastArr || new Array(cols * rows * 3).fill(0));
+              }
+              try { reader.cancelReading(); } catch (_) {}
+              finishAnalysis();
+            }
+          }
+          after(0.02, stepReaderChunk);
+          return true;
+        } catch (re) {
+          safeLog("AVAssetReader fallback error:", re);
+          return false;
+        }
+      }
+
       function stepChunk() {
         if (token !== analysisToken) {
           isAnalyzing = false;
@@ -1793,24 +2083,40 @@
           hideHud();
           return;
         }
+        const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
+        const NSMutableData = getCls("NSMutableData");
         const end = Math.min(totalFrames, idx + 3);
         for (; idx < end; idx++) {
           const ms = Math.round((idx / fps) * 1000);
           let arr = null;
           try {
-            let cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
+            const errBox = (idx === 0 && NSMutableData) ? NSMutableData.dataWithLength_(8) : null;
+            const errRef = errBox ? errBox.mutableBytes() : null;
+            let cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, errRef);
+            let errText = (!cgImg && errBox) ? readNSErrorFromBox(errBox, tools) : "";
             if (!cgImg) {
               try {
-                gen.setRequestedTimeToleranceBefore_([200, 1000, 1, 0]);
-                gen.setRequestedTimeToleranceAfter_([200, 1000, 1, 0]);
-                cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
+                // Retry with kCMTimePositiveInfinity tolerance ([0, 0, 5, 0])
+                gen.setRequestedTimeToleranceBefore_([0, 0, 5, 0]);
+                gen.setRequestedTimeToleranceAfter_([0, 0, 5, 0]);
+                const retryMs = (idx === 0) ? 500 : ms;
+                cgImg = gen.copyCGImageAtTime_actualTime_error_([retryMs, 1000, 1, 0], null, errRef);
+                if (!cgImg && errBox) errText = readNSErrorFromBox(errBox, tools);
               } catch (_) {}
             }
-            if (cgImg) arr = analyzeFrameCGImage(cgImg, cols, rows, palette, cfg.dualBlend, portraitTag);
+            const diag = (idx === 0) ? {} : null;
+            if (cgImg) arr = analyzeFrameCGImage(cgImg, cols, rows, palette, cfg.dualBlend, portraitTag, diag);
             if (idx === 0) {
               const uniq = new Set();
               if (arr) { for (let u = 0; u < arr.length; u += 3) uniq.add(arr[u]); }
-              safeLog("frame 0 analyzed: cg=" + (typeof cgImg) + " ok=" + (!!arr) + " uniqueIcons=" + uniq.size + " palette=" + palette.length);
+              const cgValStr = (typeof cgImg === "number") ? ("0x" + Math.trunc(cgImg).toString(16)) : String(cgImg);
+              safeLog("frame 0 analyzed: cg=" + (typeof cgImg) + "(" + cgValStr + ") ok=" + (!!arr) + " uniqueIcons=" + uniq.size + " palette=" + palette.length + (errText ? (" err=" + errText) : ""));
+              if (diag && Object.keys(diag).length > 0) {
+                safeLog("frame 0 diag: " + JSON.stringify(diag));
+              }
+              if (!arr) {
+                if (startAssetReaderFallback()) return;
+              }
             }
           } catch (fe) {
             if (idx === 0) safeLog("frame 0 decode error:", fe);
@@ -1822,27 +2128,7 @@
         if (idx < totalFrames) {
           after(0.015, stepChunk);
         } else {
-          isAnalyzing = false;
-          updateControlBarState();
-          const data = {
-            version: VERSION,
-            fps: fps,
-            duration: durationSec,
-            cols: cols,
-            rows: rows,
-            portraitMode: portraitTag,
-            landscapeConverted: willConvertPortrait,
-            frames: frames
-          };
-          writeTextFile(cachePath, JSON.stringify(data));
-          if (autoPlayAfter) {
-            showHud(willConvertPortrait ? "縦変換＆解析完了！再生開始" : "解析完了！再生開始");
-            after(0.8, hideHud);
-            beginPlayback(data);
-          } else {
-            showHud(willConvertPortrait ? "縦変換＆解析完了！▶ 再生 でスタートできます" : "解析完了！▶ 再生 でスタートできます");
-            after(2.8, hideHud);
-          }
+          finishAnalysis();
         }
       }
       after(0.05, stepChunk);
