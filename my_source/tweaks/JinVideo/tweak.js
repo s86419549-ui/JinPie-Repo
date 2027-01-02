@@ -537,20 +537,47 @@
     safeLog("DocumentPicker cancelled");
   }
 
+  let pickerHooksInstalled = false;
+
   function ensurePickerDelegate() {
-    if (pickerDelegate) return pickerDelegate;
-    if (typeof newClass !== "function") return null;
-    if (!pickerDelegateCls) {
-      pickerDelegateCls = newClass("JinVideoDocPickerDelegate", "NSObject", {
-        "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", handleDocPickerDidPickURLs],
-        "documentPicker:didPickDocumentAtURL:": ["v@:@@", handleDocPickerDidPickSingleURL],
-        "documentPickerWasCancelled:": ["v@:@", handleDocPickerDidCancel]
-      });
+    if (typeof newClass === "function") {
+      if (pickerDelegate) return pickerDelegate;
+      if (!pickerDelegateCls) {
+        pickerDelegateCls = newClass("JinVideoDocPickerDelegate", "NSObject", {
+          "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", handleDocPickerDidPickURLs],
+          "documentPicker:didPickDocumentAtURL:": ["v@:@@", handleDocPickerDidPickSingleURL],
+          "documentPickerWasCancelled:": ["v@:@", handleDocPickerDidCancel]
+        });
+      }
+      if (pickerDelegateCls) {
+        pickerDelegate = pickerDelegateCls.alloc().init();
+      }
+      return pickerDelegate;
     }
-    if (pickerDelegateCls) {
-      pickerDelegate = pickerDelegateCls.alloc().init();
+    if (!pickerHooksInstalled && typeof hook === "function") {
+      pickerHooksInstalled = true;
+      try {
+        hook("UIDocumentPickerViewController", "_callDelegateWithSelectedURLsAndDismiss:", function (self, orig, urls) {
+          if (pickerOpen) handleDocPickerDidPickURLs(self, orig, self, urls);
+          return orig(urls);
+        });
+      } catch (_) {}
+      try {
+        hook("UIDocumentPickerViewController", "_didTapCancel", function (self, orig) {
+          if (pickerOpen) handleDocPickerDidCancel(self, orig, self);
+          return orig();
+        });
+      } catch (_) {}
+      try {
+        hook("UIDocumentPickerViewController", "viewDidDisappear:", function (self, orig, animated) {
+          const r = orig(animated);
+          if (pickerOpen) after(0.2, function () { if (pickerOpen) { pickerActiveStem = null; closePickerWindow(); } });
+          return r;
+        });
+      } catch (_) {}
+      safeLog("DocumentPicker: installed Script.m hook fallback");
     }
-    return pickerDelegate;
+    return null;
   }
 
   function createVideoDocumentPicker(delegate) {
@@ -595,7 +622,7 @@
     }
 
     if (dp) {
-      try { dp.setDelegate_(delegate); } catch (_) {}
+      if (delegate) { try { dp.setDelegate_(delegate); } catch (_) {} }
       try { if (dp.setAllowsMultipleSelection_) dp.setAllowsMultipleSelection_(false); } catch (_) {}
       try { if (dp.setModalPresentationStyle_) dp.setModalPresentationStyle_(0); } catch (_) {}
     }
@@ -606,10 +633,6 @@
     if (pickerOpen) return;
     pauseAll();
     const delegate = ensurePickerDelegate();
-    if (!delegate) {
-      safeLog("DocumentPicker: delegate creation unavailable");
-      return;
-    }
 
     try {
       if (!ensureDocPickerFrameworksLoaded()) return;

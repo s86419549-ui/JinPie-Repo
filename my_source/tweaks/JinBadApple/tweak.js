@@ -445,47 +445,79 @@
     }
 
     if (dp) {
-      try { dp.setDelegate_(delegate); } catch (_) {}
+      if (delegate) { try { dp.setDelegate_(delegate); } catch (_) {} }
       try { if (dp.setAllowsMultipleSelection_) dp.setAllowsMultipleSelection_(false); } catch (_) {}
       try { if (dp.setModalPresentationStyle_) dp.setModalPresentationStyle_(0); } catch (_) {}
     }
     return dp;
   }
 
+  let pickerHooksInstalled = false;
+
+  function handleDocPickerURLsList(urls) {
+    try {
+      const count = urls ? Number(urls.count ? urls.count() : (urls.length || 0)) : 0;
+      if (count > 0) {
+        const u = urls.objectAtIndex_ ? urls.objectAtIndex_(0) : urls[0];
+        handlePickedDocURL(u);
+      }
+    } catch (e) {
+      safeLog("docPicker finish error:", e);
+    }
+    closePicker();
+  }
+
+  function ensureDocPickerCallbacks() {
+    if (typeof newClass === "function") {
+      if (!pickerDelegateCls) {
+        pickerDelegateCls = newClass("JinBadAppleDocPickerDelegate", "NSObject", {
+          "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", function (self, orig, controller, urls) {
+            handleDocPickerURLsList(urls);
+          }],
+          "documentPicker:didPickDocumentAtURL:": ["v@:@@", function (self, orig, controller, url) {
+            try { handlePickedDocURL(url); } catch (e) { safeLog("docPicker single finish error:", e); }
+            closePicker();
+          }],
+          "documentPickerWasCancelled:": ["v@:@", function (self, orig, controller) {
+            safeLog("docPicker cancelled");
+            closePicker();
+          }]
+        });
+      }
+      if (!pickerDelegate && pickerDelegateCls) pickerDelegate = pickerDelegateCls.alloc().init();
+      return pickerDelegate;
+    }
+    // Normal JinSB mode (Script.m without newClass): hook UIDocumentPickerViewController directly
+    if (!pickerHooksInstalled && typeof hook === "function") {
+      pickerHooksInstalled = true;
+      try {
+        hook("UIDocumentPickerViewController", "_callDelegateWithSelectedURLsAndDismiss:", function (self, orig, urls) {
+          if (pickerOpen) handleDocPickerURLsList(urls);
+          return orig(urls);
+        });
+      } catch (_) {}
+      try {
+        hook("UIDocumentPickerViewController", "_didTapCancel", function (self, orig) {
+          if (pickerOpen) { safeLog("docPicker cancelled (hook)"); closePicker(); }
+          return orig();
+        });
+      } catch (_) {}
+      try {
+        hook("UIDocumentPickerViewController", "viewDidDisappear:", function (self, orig, animated) {
+          const r = orig(animated);
+          if (pickerOpen) after(0.2, function () { if (pickerOpen) closePicker(); });
+          return r;
+        });
+      } catch (_) {}
+      safeLog("installed Script.m hook fallback for UIDocumentPickerViewController");
+    }
+    return null;
+  }
+
   function openDocumentPicker() {
     if (pickerOpen) return;
     stopShow(false);
-    if (typeof newClass !== "function") return;
-    if (!pickerDelegateCls) {
-      pickerDelegateCls = newClass("JinBadAppleDocPickerDelegate", "NSObject", {
-        "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", function (self, orig, controller, urls) {
-          try {
-            const count = urls ? Number(urls.count ? urls.count() : (urls.length || 0)) : 0;
-            if (count > 0) {
-              const u = urls.objectAtIndex_ ? urls.objectAtIndex_(0) : urls[0];
-              handlePickedDocURL(u);
-            }
-          } catch (e) {
-            safeLog("docPicker finish error:", e);
-          }
-          closePicker();
-        }],
-        "documentPicker:didPickDocumentAtURL:": ["v@:@@", function (self, orig, controller, url) {
-          try {
-            handlePickedDocURL(url);
-          } catch (e) {
-            safeLog("docPicker single finish error:", e);
-          }
-          closePicker();
-        }],
-        "documentPickerWasCancelled:": ["v@:@", function (self, orig, controller) {
-          safeLog("docPicker cancelled");
-          closePicker();
-        }]
-      });
-    }
-    if (!pickerDelegate && pickerDelegateCls) pickerDelegate = pickerDelegateCls.alloc().init();
-    if (!pickerDelegate) return;
+    const delegateObj = ensureDocPickerCallbacks();
 
     try {
       if (!ensureDocPickerLoaded()) return;
@@ -505,7 +537,7 @@
       }
       pickerWin.setFrame_(b);
 
-      const dp = createVideoDocumentPicker(pickerDelegate);
+      const dp = createVideoDocumentPicker(delegateObj);
       if (!dp) {
         safeLog("UIDocumentPickerViewController creation failed");
         return;

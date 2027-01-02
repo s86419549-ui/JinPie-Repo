@@ -1,7 +1,7 @@
 {
   "id": "com.jinvideo.motion",
   "name": "JinVideo",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "author": "s86419549-ui",
   "section": "Customization",
   "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot UIDocumentPickerViewController selection.",

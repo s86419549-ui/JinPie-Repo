@@ -1,7 +1,7 @@
 {
   "id": "com.jinbadapple.icons",
   "name": "JinBadApple",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "s86419549-ui",
   "section": "Fun",
   "description": "Animates real SpringBoard app icons (SBIconView) + snapshot clones into Bad Apple!! (or any .mp4/.mov) silhouettes with on-device AVAssetImageGenerator + CoreGraphics frame analysis, disk caching, BGM audio sync, and spring return-to-grid animation.",
