@@ -40,6 +40,7 @@ jobs:
         run: |
           mkdir -p /tmp/jinsb-tools
           curl -fsSL https://raw.githubusercontent.com/34306/jinsb/main/tools/make_source.py -o /tmp/jinsb-tools/make_source.py
+          curl -fsSL https://raw.githubusercontent.com/34306/jinsb/main/tools/logos2js.py -o /tmp/jinsb-tools/logos2js.py
 
       - name: Build into temporary directory and verify SHA-256
         run: |
