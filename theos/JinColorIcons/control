@@ -1,0 +1,9 @@
+Package: com.jincoloricons.mosaic
+Name: JinColorIcons
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Full-color video playback on SpringBoard using ONLY real SBIconView physical movement and dual-icon translucent blending (zero solid-color overlays or tint filters). Status bar long-press menu, PHPicker/Files video picker, on-device background analysis & cache, AVAudioPlayer + CADisplayLink sync, spring return-to-grid.
+Maintainer: s86419549-ui
+Author: s86419549-ui
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)

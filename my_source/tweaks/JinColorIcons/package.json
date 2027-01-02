@@ -1,0 +1,104 @@
+{
+  "id": "com.jincoloricons.mosaic",
+  "name": "JinColorIcons",
+  "version": "1.0.0",
+  "author": "s86419549-ui",
+  "section": "Fun",
+  "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, PHPicker/Files support, BGM sync, and smooth return-to-grid.",
+  "prefs": [
+    {
+      "key": "enabled",
+      "title": "Enable JinColorIcons",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "playToggle",
+      "title": "▶ Play / Stop Full-Color Icon Video",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "pickVideo",
+      "title": "Pick video from Photos (PHPicker)",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "videoFile",
+      "title": "Video file (filename / path)",
+      "kind": "text",
+      "default": "video.mp4"
+    },
+    {
+      "key": "gridCols",
+      "title": "Grid columns (higher = sharper)",
+      "kind": "slider",
+      "default": 10,
+      "min": 6,
+      "max": 16,
+      "step": 1
+    },
+    {
+      "key": "gridRows",
+      "title": "Grid rows (higher = sharper)",
+      "kind": "slider",
+      "default": 15,
+      "min": 8,
+      "max": 24,
+      "step": 1
+    },
+    {
+      "key": "clonePadding",
+      "title": "Clone icon snapshots to fill grid",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "dualBlend",
+      "title": "Dual-icon translucent color blending",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "analysisFps",
+      "title": "Analysis FPS (lower = faster parse)",
+      "kind": "slider",
+      "default": 10,
+      "min": 6,
+      "max": 20,
+      "step": 2
+    },
+    {
+      "key": "enableRotation",
+      "title": "Subtle motion spin on icon travel",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "audioEnabled",
+      "title": "Play BGM audio in sync",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "audioVolume",
+      "title": "BGM volume",
+      "kind": "slider",
+      "default": 0.85,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05
+    },
+    {
+      "key": "clearCache",
+      "title": "Re-analyze video (clear cache)",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "Zero color overlays! Every pixel is rendered purely by moving real SBIconViews and blending two different app icons together. Pick a video via Photos or put video.mp4 in Files -> On My iPhone -> jinsb -> JinColorIcons/, then toggle Play."
+    }
+  ]
+}
