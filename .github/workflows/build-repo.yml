@@ -36,15 +36,13 @@ jobs:
           python3 -m json.tool my_source/tweaks/JinPie/package.json > /dev/null
           node --check my_source/tweaks/JinPie/tweak.js
 
-      - name: Fetch official make_source.py from 34306/jinsb
+      - name: Fetch official jinsb tools from 34306/jinsb
         run: |
-          mkdir -p /tmp/jinsb-tools
-          curl -fsSL https://raw.githubusercontent.com/34306/jinsb/main/tools/make_source.py -o /tmp/jinsb-tools/make_source.py
-          curl -fsSL https://raw.githubusercontent.com/34306/jinsb/main/tools/logos2js.py -o /tmp/jinsb-tools/logos2js.py
+          git clone --depth 1 https://github.com/34306/jinsb.git /tmp/jinsb
 
       - name: Build into temporary directory and verify SHA-256
         run: |
-          python3 /tmp/jinsb-tools/make_source.py my_source -o /tmp/jinsb-out
+          python3 /tmp/jinsb/tools/make_source.py my_source -o /tmp/jinsb-out
           python3 - <<'PY'
           import hashlib, json, os
 
