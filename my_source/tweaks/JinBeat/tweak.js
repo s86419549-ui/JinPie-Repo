@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.1.1";
   const TAG_EDGE_WIN = 4990101;
   const TAG_HUD_WIN = 4990102;
   const WIN_LEVEL_EDGE = 10000015.0;
@@ -176,7 +176,7 @@
       torchSyncEnabled: parseBool(getPref("torchSyncEnabled", false), false),
       torchMaxLevel: parseNum(getPref("torchMaxLevel", 0.35), 0.35, 0.05, 0.75),
       brightnessBreath: parseBool(getPref("brightnessBreath", false), false),
-      pauseOnLowPower: parseBool(getPref("pauseOnLowPower", true), true)
+      pauseOnLowPower: parseBool(getPref("pauseOnLowPower", false), false)
     };
   }
 
@@ -2056,14 +2056,8 @@
     let diagLogged = false;
     let lastPlayState = "";
 
-    function isScreenOn() {
-      try {
-        const SBBacklightController = getCls("SBBacklightController");
-        const bc = SBBacklightController ? SBBacklightController.sharedInstance() : null;
-        if (bc && bc.screenIsOn) return !!bc.screenIsOn();
-      } catch (_) {}
-      return true;
-    }
+    let lastPauseReason = "";
+    let stepErrLogged = false;
 
     function isLowPowerActive() {
       if (!cfg.pauseOnLowPower) return false;
@@ -2077,21 +2071,27 @@
     }
 
     function stepFrame() {
-      const nowMs = Date.now();
-      const dt = lastFrameMs > 0 ? clamp((nowMs - lastFrameMs) * 0.001, 0.004, 0.1) : (1.0 / cfg.targetFps);
-      lastFrameMs = nowMs;
+      try {
+        const nowMs = Date.now();
+        const dt = lastFrameMs > 0 ? clamp((nowMs - lastFrameMs) * 0.001, 0.004, 0.1) : (1.0 / cfg.targetFps);
+        lastFrameMs = nowMs;
 
-      if (!isActive || !cfg.enabled || !isScreenOn() || isLowPowerActive()) {
-        if (!paused) {
-          paused = true;
-          ZLayerManager.fadeOut();
-          EpicenterIconEngine.restoreAll();
-          LiquidGlassOptics.fadeOut();
-          HardwareSync.teardown();
+        const lp = isLowPowerActive();
+        if (!isActive || !cfg.enabled || lp) {
+          const reason = !isActive ? "switchedOff" : (!cfg.enabled ? "prefDisabled" : "lowPowerMode");
+          if (!paused || reason !== lastPauseReason) {
+            paused = true;
+            lastPauseReason = reason;
+            safeLog("paused (" + reason + ")");
+            ZLayerManager.fadeOut();
+            EpicenterIconEngine.restoreAll();
+            LiquidGlassOptics.fadeOut();
+            HardwareSync.teardown();
+          }
+          return;
         }
-        return;
-      }
-      paused = false;
+        paused = false;
+        lastPauseReason = "";
 
       const metrics = getScreenMetrics();
       const env = AudioEngine.update(nowMs, dt);
@@ -2134,6 +2134,12 @@
         lastPlayState = pState;
         safeLog("state ->", pState, "vol=" + Math.round((env.volume || 0) * 100) + "%");
       }
+      } catch (e) {
+        if (!stepErrLogged) {
+          stepErrLogged = true;
+          safeLog("stepFrame error:", e);
+        }
+      }
     }
 
     function stopLoop() {
@@ -2162,39 +2168,7 @@
     function startLoop() {
       stopLoop();
       lastFrameMs = 0;
-      const startTicks = frameCount;
-
-      // Try CADisplayLink when newClass is available, with automatic 0.8s liveness watchdog to every()
-      if (typeof newClass === "function") {
-        try {
-          const CADisplayLink = getCls("CADisplayLink");
-          const NSRunLoop = getCls("NSRunLoop");
-          if (CADisplayLink && NSRunLoop) {
-            if (!dlTargetCls) {
-              dlTargetCls = newClass("JinBeatDisplayLinkTarget", "NSObject", {
-                "onTick:": ["v@:@", function () { stepFrame(); }]
-              });
-            }
-            if (!dlTarget && dlTargetCls) dlTarget = dlTargetCls.alloc().init();
-            if (dlTarget) {
-              activeLoopMode = "displayLink";
-              displayLink = CADisplayLink.displayLinkWithTarget_selector_(dlTarget, "onTick:");
-              try { displayLink.setPreferredFramesPerSecond_(cfg.targetFps); } catch (_) {}
-              displayLink.addToRunLoop_forMode_(NSRunLoop.mainRunLoop(), "kCFRunLoopCommonModes");
-              safeLog("CADisplayLink started at", cfg.targetFps, "Hz (watchdog armed)");
-              after(0.8, function () {
-                if (isActive && cfg.enabled && activeLoopMode === "displayLink" && frameCount === startTicks) {
-                  startTimerLoop("CADisplayLink watchdog fallback");
-                }
-              });
-              return;
-            }
-          }
-        } catch (e) {
-          safeLog("CADisplayLink fallback to timer:", e);
-        }
-      }
-
+      // Use JinSB native main-runloop timer directly (auto-rests when display is off)
       startTimerLoop("direct");
     }
 

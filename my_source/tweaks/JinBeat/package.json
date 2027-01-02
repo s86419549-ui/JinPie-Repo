@@ -1,7 +1,7 @@
 {
   "id": "com.jinbeat.visualizer",
   "name": "JinBeat",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "s86419549-ui",
   "section": "Customization",
   "description": "Apple Liquid Glass-grade real-time SpringBoard audio visualizer for iOS 27 JinSB: Z-axis aurora & wallpaper living lens, MediaRemote epicenter 3D icon wave field with live RGB halos & constellation filaments, Dock/Widget stereo x gyro rim light, Lock Screen/Switcher/CC/Notch/Dynamic Island/Volume HUD resonance, track-change Micro HUD, and optional Taptic/Torch/Brightness hardware sync.",
@@ -159,7 +159,7 @@
       "key": "pauseOnLowPower",
       "title": "Auto-Pause in Low Power Mode",
       "kind": "switch",
-      "default": true
+      "default": false
     },
     {
       "kind": "note",
