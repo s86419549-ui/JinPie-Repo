@@ -409,6 +409,7 @@
   let pickerActiveStem = null;
   let pickerOpen = false;
   let pickerHostVC = null;
+        activePickerVC = null;
 
   function installPickedVideoFile(srcPath, stem) {
     if (!srcPath || !stem) return false;
@@ -546,6 +547,10 @@
         pickerDelegateCls = newClass("JinVideoDocPickerDelegate", "NSObject", {
           "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", handleDocPickerDidPickURLs],
           "documentPicker:didPickDocumentAtURL:": ["v@:@@", handleDocPickerDidPickSingleURL],
+          "presentationControllerDidDismiss:": ["v@:@", function (self, orig, pc) {
+            safeLog("docPicker dismissed via gesture");
+            closePickerWindow();
+          }],
           "documentPickerWasCancelled:": ["v@:@", handleDocPickerDidCancel]
         });
       }
@@ -580,23 +585,40 @@
     return null;
   }
 
+  let activePickerVC = null;
+
   function createVideoDocumentPicker(delegate) {
     const UIDocumentPickerViewController = getCls("UIDocumentPickerViewController");
-    const NSMutableArray = getCls("NSMutableArray");
     const UTType = getCls("UTType");
-    if (!UIDocumentPickerViewController || !NSMutableArray) return null;
+    if (!UIDocumentPickerViewController) return null;
 
     const utiIds = ["public.movie", "public.mpeg-4", "com.apple.quicktime-movie", "public.video", "public.audiovisual-content"];
     let dp = null;
 
-    if (UTType && UTType.typeWithIdentifier_) {
+    // In jinsb resident.js, ObjC arrays are bridged as plain JS Arrays; pass plain JS Arrays directly.
+    if (UTType) {
       try {
-        const types = NSMutableArray.array();
-        for (let i = 0; i < utiIds.length; i++) {
-          const t = UTType.typeWithIdentifier_(utiIds[i]);
-          if (t) types.addObject_(t);
+        const types = [];
+        if (UTType.typeWithIdentifier_) {
+          for (let i = 0; i < utiIds.length; i++) {
+            try {
+              const t = UTType.typeWithIdentifier_(utiIds[i]);
+              if (t) types.push(t);
+            } catch (_) {}
+          }
         }
-        if (Number(types.count ? types.count() : 0) > 0) {
+        if (types.length === 0) {
+          const props = ["movie", "mpeg4Movie", "quickTimeMovie", "video", "audiovisualContent"];
+          for (let i = 0; i < props.length; i++) {
+            try {
+              if (typeof UTType[props[i]] === "function") {
+                const t = UTType[props[i]]();
+                if (t) types.push(t);
+              }
+            } catch (_) {}
+          }
+        }
+        if (types.length > 0) {
           try {
             dp = UIDocumentPickerViewController.alloc().initForOpeningContentTypes_asCopy_(types, true);
           } catch (_) {}
@@ -613,16 +635,22 @@
 
     if (!dp) {
       try {
-        const strs = NSMutableArray.array();
-        for (let i = 0; i < utiIds.length; i++) strs.addObject_(utiIds[i]);
-        dp = UIDocumentPickerViewController.alloc().initWithDocumentTypes_inMode_(strs, 0);
+        dp = UIDocumentPickerViewController.alloc().initWithDocumentTypes_inMode_(utiIds.slice(), 0);
       } catch (e) {
         safeLog("legacy docPicker init error:", e);
       }
     }
 
     if (dp) {
-      if (delegate) { try { dp.setDelegate_(delegate); } catch (_) {} }
+      if (delegate) {
+        try { dp.setDelegate_(delegate); } catch (_) {}
+        try {
+          if (dp.presentationController) {
+            const pc = dp.presentationController();
+            if (pc && pc.setDelegate_) pc.setDelegate_(delegate);
+          }
+        } catch (_) {}
+      }
       try { if (dp.setAllowsMultipleSelection_) dp.setAllowsMultipleSelection_(false); } catch (_) {}
       try { if (dp.setModalPresentationStyle_) dp.setModalPresentationStyle_(0); } catch (_) {}
     }
@@ -630,7 +658,19 @@
   }
 
   function openDocumentPickerForStem(stem, label) {
-    if (pickerOpen) return;
+    if (pickerOpen) {
+      try {
+        if (!pickerHostVC || (pickerHostVC.presentedViewController && !pickerHostVC.presentedViewController())) {
+          pickerOpen = false;
+          activePickerVC = null;
+        } else {
+          return;
+        }
+      } catch (_) {
+        pickerOpen = false;
+        activePickerVC = null;
+      }
+    }
     pauseAll();
     const delegate = ensurePickerDelegate();
 
@@ -673,6 +713,7 @@
       after(0.05, function () {
         try {
           if (pickerHostVC && pickerOpen) {
+            activePickerVC = dp;
             pickerHostVC.presentViewController_animated_completion_(dp, true, null);
             safeLog("presented UIDocumentPickerViewController for:", label, "(" + stem + ")");
           }
