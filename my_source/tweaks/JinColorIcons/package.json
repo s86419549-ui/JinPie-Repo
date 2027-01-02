@@ -43,9 +43,9 @@
     {
       "key": "portraitMode",
       "title": "横動画の自動縦変換モード",
-      "kind": "picker",
+      "kind": "choice",
       "default": "中央クロップ（正立・縦全画面）",
-      "options": [
+      "choices": [
         "中央クロップ（正立・縦全画面）",
         "90度回転（全画面・切れなし）",
         "変換しない（そのまま）"

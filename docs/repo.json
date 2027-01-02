@@ -25,12 +25,12 @@
   {
    "id": "com.jincoloricons.mosaic",
    "name": "JinColorIcons",
-   "version": "1.2.1",
+   "version": "1.3.0",
    "author": "s86419549-ui",
-   "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, UIDocumentPickerViewController/Files support, BGM sync, and smooth return-to-grid.",
+   "description": "実物のアプリアイコン(SBIconView)の物理移動と2アイコン半透明ブレンドだけでホーム画面にフルカラー動画を再生。画面上の操作バー(動画選択・解析・再生/停止)と横動画の自動縦変換に対応。",
    "section": "Fun",
-   "file": "packages/com.jincoloricons.mosaic-1.2.1.json",
-   "sha256": "9331d55e6233b371b7231705a7659d8ed250e891c2e7be1b130951702d370a75"
+   "file": "packages/com.jincoloricons.mosaic-1.3.0.json",
+   "sha256": "8547bc1546fc2bae7cff4fb3d300252bb16ddee13745f1f47bdd2672a58dcd08"
   },
   {
    "id": "com.jinpie.radial",
