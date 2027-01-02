@@ -288,6 +288,7 @@
 
   let pickerWin = null;
   let pickerHostVC = null;
+  let activePickerVC = null;
         activePickerVC = null;
   let pickerDelegate = null;
   let pickerDelegateCls = null;
@@ -403,8 +404,6 @@
       } catch (_) {}
     });
   }
-
-  let activePickerVC = null;
 
   function createVideoDocumentPicker(delegate) {
     const UIDocumentPickerViewController = getCls("UIDocumentPickerViewController");

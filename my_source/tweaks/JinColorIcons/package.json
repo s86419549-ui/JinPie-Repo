@@ -1,7 +1,7 @@
 {
   "id": "com.jincoloricons.mosaic",
   "name": "JinColorIcons",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "s86419549-ui",
   "section": "Fun",
   "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, UIDocumentPickerViewController/Files support, BGM sync, and smooth return-to-grid.",

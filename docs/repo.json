@@ -5,12 +5,12 @@
   {
    "id": "com.jinbadapple.icons",
    "name": "JinBadApple",
-   "version": "1.2.0",
+   "version": "1.2.1",
    "author": "s86419549-ui",
    "description": "Animates real SpringBoard app icons (SBIconView) + snapshot clones into Bad Apple!! (or any .mp4/.mov) silhouettes with on-device AVAssetImageGenerator + CoreGraphics frame analysis, disk caching, BGM audio sync, and spring return-to-grid animation.",
    "section": "Fun",
-   "file": "packages/com.jinbadapple.icons-1.2.0.json",
-   "sha256": "490f07ad5f0883c16657d4615a142d66fab41794a15f0bf1c7793465fb2e059e"
+   "file": "packages/com.jinbadapple.icons-1.2.1.json",
+   "sha256": "53259e065fae38223d261102a4985332acaa57ba0fde3753488c8533164bd6eb"
   },
   {
    "id": "com.jinbeat.visualizer",
@@ -25,12 +25,12 @@
   {
    "id": "com.jincoloricons.mosaic",
    "name": "JinColorIcons",
-   "version": "1.2.0",
+   "version": "1.2.1",
    "author": "s86419549-ui",
    "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, UIDocumentPickerViewController/Files support, BGM sync, and smooth return-to-grid.",
    "section": "Fun",
-   "file": "packages/com.jincoloricons.mosaic-1.2.0.json",
-   "sha256": "e05e4824a668e2ee8558a02d7b22eeddd743a6da96f3518bb53f26f2132432ae"
+   "file": "packages/com.jincoloricons.mosaic-1.2.1.json",
+   "sha256": "9331d55e6233b371b7231705a7659d8ed250e891c2e7be1b130951702d370a75"
   },
   {
    "id": "com.jinpie.radial",
@@ -46,12 +46,12 @@
   {
    "id": "com.jinvideo.motion",
    "name": "JinVideo",
-   "version": "1.6.0",
+   "version": "1.6.1",
    "author": "s86419549-ui",
    "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot UIDocumentPickerViewController selection.",
    "section": "Customization",
-   "file": "packages/com.jinvideo.motion-1.6.0.json",
-   "sha256": "1c9d95b7d126de6b7a1e1e6207aedf3b166e7b040176fe26c1d7c52e1fb249fe"
+   "file": "packages/com.jinvideo.motion-1.6.1.json",
+   "sha256": "ac24060363b579621aff8e4e9eae07ebcdddf622b24d5de1c2721373e48f3122"
   }
  ],
  "icon": "icon.png"

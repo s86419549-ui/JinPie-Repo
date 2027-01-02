@@ -344,6 +344,7 @@
   }
 
   let pickerHostVC = null;
+  let activePickerVC = null;
         activePickerVC = null;
 
   function savePickedVideo(srcPath) {
@@ -426,8 +427,6 @@
       } catch (_) {}
     });
   }
-
-  let activePickerVC = null;
 
   function createVideoDocumentPicker(delegate) {
     const UIDocumentPickerViewController = getCls("UIDocumentPickerViewController");

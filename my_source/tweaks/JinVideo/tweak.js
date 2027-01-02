@@ -409,6 +409,7 @@
   let pickerActiveStem = null;
   let pickerOpen = false;
   let pickerHostVC = null;
+  let activePickerVC = null;
         activePickerVC = null;
 
   function installPickedVideoFile(srcPath, stem) {
@@ -584,8 +585,6 @@
     }
     return null;
   }
-
-  let activePickerVC = null;
 
   function createVideoDocumentPicker(delegate) {
     const UIDocumentPickerViewController = getCls("UIDocumentPickerViewController");
