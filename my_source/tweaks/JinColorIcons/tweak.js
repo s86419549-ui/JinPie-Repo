@@ -1,4 +1,4 @@
-// JinColorIcons v1.3.0 - Full-Color Video via Real SBIconView Movement & Dual-Icon Translucent Blending.
+// JinColorIcons v1.3.1 - Full-Color Video via Real SBIconView Movement & Dual-Icon Translucent Blending.
 // Strict visual rule: ZERO solid-color layers, ZERO color overlays, ZERO tint filters.
 // Every single frame is composed exclusively from real app icons (SBIconView) and their snapshot clones,
 // matched by representative RGB color + analytical optimal alpha blending of a second different app icon.
@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.3.0";
+  const VERSION = "1.3.1";
   const TAG_STAGE = 4990301;
   const TAG_HUD = 4990302;
   const TAG_PICKER_WIN = 4990303;
@@ -16,8 +16,10 @@
   const TAG_BTN_PLAY = 4990313;
   const TAG_BTN_MIN = 4990314;
   const TAG_BTN_EXPAND = 4990315;
+  const TAG_STAGE_WIN = 4990304;
   const WIN_LEVEL_PICKER = 10000065.0;
   const WIN_LEVEL_CTRL = 10000045.0;
+  const WIN_LEVEL_STAGE = 10000030.0;
   const retainedColors = {};
   function setLayerCGColor(key, layer, setter, r, g, b, a) {
     try {
@@ -868,10 +870,28 @@
   // 3. Representative RGB Extraction from Real SBIconView Images
   // =========================================================================
 
+  // Convert resident.js pointer representations (Number < 2^53, Pointer{p:BigInt}, BigInt, or wrapped ObjC object) to BigInt for tools.C().
+  function toRawPtr(ref, tools) {
+    if (ref === null || ref === undefined || ref === 0 || ref === 0n) return 0n;
+    if (typeof ref === "bigint") return ref;
+    if (typeof ref === "number") return (isFinite(ref) && ref > 0) ? BigInt(Math.trunc(ref)) : 0n;
+    if (typeof ref === "object") {
+      if (typeof ref.p === "bigint") return ref.p;
+      if (typeof ref.p === "number" && ref.p > 0) return BigInt(Math.trunc(ref.p));
+      if (tools && typeof tools.keep === "function" && typeof tools.unwrap === "function") {
+        try {
+          const k = tools.keep(tools.unwrap(ref));
+          if (k && typeof k.p === "bigint" && k.p !== 0n) return k.p;
+        } catch (_) {}
+      }
+    }
+    return 0n;
+  }
+
   function averageRGBFromCGImage(cgImgRef) {
     const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
     if (!tools || typeof tools.C !== "function" || !cgImgRef) return null;
-    const cgPtr = (typeof cgImgRef === "bigint") ? cgImgRef : (tools.unwrap ? tools.unwrap(cgImgRef) : cgImgRef);
+    const cgPtr = toRawPtr(cgImgRef, tools);
     if (!cgPtr) return null;
 
     let cfDataPtr = 0n;
@@ -1061,7 +1081,7 @@
   function analyzeFrameCGImage(cgImgRef, cols, rows, palette, allowDual, portraitTag) {
     const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
     if (!tools || typeof tools.C !== "function" || !cgImgRef) return null;
-    const cgPtr = (typeof cgImgRef === "bigint") ? cgImgRef : (tools.unwrap ? tools.unwrap(cgImgRef) : cgImgRef);
+    const cgPtr = toRawPtr(cgImgRef, tools);
     if (!cgPtr) return null;
 
     let cfDataPtr = 0n;
@@ -1163,19 +1183,18 @@
 
   let analysisToken = 0;
   let isPlayingShow = false;
+  let stageWin = null;
   let stageView = null;
   let realIconRecords = []; // { view, origParent, origCenter, origTransform, origAlpha, rgb }
-  let tilePools = [];       // per palette index: array of reusable { view, isReal, curX, curY, curRot, inUse }
-  let overlayPools = [];    // per palette index: array of reusable translucent clone { view, inUse }
+  let tilePools = [];       // per palette index: array of reusable { view, isReal, curX, curY, curRot, used }
+  let overlayPools = [];    // per palette index: array of reusable translucent clone { view, used }
   let audioPlayer = null;
-  let displayLink = null;
-  let displayLinkTarget = null;
-  let displayLinkCls = null;
-  let fallbackTimerStop = null;
+  let displayTimerStop = null;
   let currentData = null;
   let showBounds = [0, 0, 393, 852];
   let showStartWallMs = 0;
   let lastRenderedFrameIdx = -1;
+  let firstFrameLogged = false;
 
   function findVisibleOnScreenIcons(bounds) {
     const sw = (bounds && bounds[2]) || 428;
@@ -1219,16 +1238,40 @@
     return palette;
   }
 
-  function collectRealIconsAndPalette(hostView, bounds) {
+  function ensureStageWindow(bounds) {
+    const UIWindow = getCls("UIWindow");
     const UIView = getCls("UIView");
     const UIColor = getCls("UIColor");
-    const stage = UIView.alloc().initWithFrame_(bounds);
+    const scene = findActiveScene();
+    const b = (bounds && bounds[2] > 0 && bounds[3] > 0) ? bounds : getScreenBounds(scene);
+    if (!stageWin && UIWindow) {
+      stageWin = scene ? UIWindow.alloc().initWithWindowScene_(scene) : UIWindow.alloc().initWithFrame_(b);
+      stageWin.setTag_(TAG_STAGE_WIN);
+      stageWin.setWindowLevel_(WIN_LEVEL_STAGE);
+      stageWin.setBackgroundColor_(UIColor.clearColor());
+      stageWin.setUserInteractionEnabled_(false);
+      whenGone(stageWin, "setHidden:", 1);
+    }
+    if (stageWin) {
+      stageWin.setFrame_(b);
+      stageWin.setHidden_(false);
+    }
+    const stage = UIView.alloc().initWithFrame_([0, 0, b[2], b[3]]);
     stage.setTag_(TAG_STAGE);
     stage.setUserInteractionEnabled_(false);
     stage.setClipsToBounds_(true);
     stage.setBackgroundColor_(UIColor.clearColor());
-    hostView.addSubview_(stage);
-    whenGone(stage, "setHidden:", 1);
+    if (stageWin) {
+      stageWin.addSubview_(stage);
+    }
+    return stage;
+  }
+
+  function collectRealIconsAndPalette(hostView, bounds) {
+    const stage = ensureStageWindow(bounds);
+    if (!stageWin && hostView) {
+      hostView.addSubview_(stage);
+    }
 
     const visibleIcons = findVisibleOnScreenIcons(bounds);
     const records = [];
@@ -1245,7 +1288,16 @@
         const rgb = extractIconRepresentativeRGB(iv, records.length);
 
         let stageCenter = origCenter;
-        try { stageCenter = sup.convertPoint_toView_(origCenter, stage); } catch (_) {}
+        try {
+          const bw = (b && Number(b[2])) || 60;
+          const bh = (b && Number(b[3])) || 60;
+          const winPt = iv.convertPoint_toView_ ? iv.convertPoint_toView_([bw * 0.5, bh * 0.5], null) : null;
+          if (winPt && isFinite(Number(winPt[0])) && isFinite(Number(winPt[1]))) {
+            stageCenter = [Number(winPt[0]), Number(winPt[1])];
+          } else {
+            stageCenter = sup.convertPoint_toView_(origCenter, stage);
+          }
+        } catch (_) {}
 
         iv.removeFromSuperview();
         stage.addSubview_(iv);
@@ -1388,6 +1440,18 @@
       const tileScale = Math.max(0.18, Math.min(1.0, (Math.min(cellW, cellH) * 1.06) / baseIconW));
       const doRot = cfg.enableRotation;
 
+      const CATransaction = getCls("CATransaction");
+      let inTx = false;
+      try {
+        if (CATransaction && CATransaction.begin) {
+          CATransaction.begin();
+          if (CATransaction.setDisableActions_) CATransaction.setDisableActions_(true);
+          inTx = true;
+        }
+      } catch (_) {}
+      let activeTiles = 0;
+      const usedIconSet = !firstFrameLogged ? new Set() : null;
+
       // Reset usage flags on all pools.
       for (let p = 0; p < tilePools.length; p++) {
         const tp = tilePools[p];
@@ -1417,6 +1481,8 @@
             baseTile.view.setCenter_([cx, cy]);
             baseTile.view.setTransform_([c, s, -s, c, 0, 0]);
             baseTile.view.setAlpha_(1.0);
+            activeTiles++;
+            if (usedIconSet) usedIconSet.add(aIdx);
           }
 
           if (bIdx >= 0 && a100 > 5 && cfg.dualBlend) {
@@ -1451,6 +1517,13 @@
           }
         }
       }
+      if (inTx) {
+        try { CATransaction.commit(); } catch (_) {}
+      }
+      if (!firstFrameLogged) {
+        firstFrameLogged = true;
+        safeLog("first frame rendered OK: frame=" + fIdx + " activeTiles=" + activeTiles + " uniqueIcons=" + (usedIconSet ? usedIconSet.size : 0) + " stageWin=" + (!!stageWin));
+      }
     } catch (e) {
       safeLog("render error:", e);
     }
@@ -1458,35 +1531,15 @@
 
   function startDisplayLoop() {
     stopDisplayLoop();
-    try {
-      const CADisplayLink = getCls("CADisplayLink");
-      const NSRunLoop = getCls("NSRunLoop");
-      if (CADisplayLink && NSRunLoop && typeof newClass === "function") {
-        if (!displayLinkCls) {
-          displayLinkCls = newClass("JinColorIconsDisplayLink", "NSObject", {
-            "onTick:": ["v@:@", function () { renderMosaicFrame(); }]
-          });
-        }
-        if (!displayLinkTarget && displayLinkCls) displayLinkTarget = displayLinkCls.alloc().init();
-        if (displayLinkTarget) {
-          const dl = CADisplayLink.displayLinkWithTarget_selector_(displayLinkTarget, "onTick:");
-          if (dl) {
-            try { if (dl.setPreferredFramesPerSecond_) dl.setPreferredFramesPerSecond_(30); } catch (_) {}
-            dl.addToRunLoop_forMode_(NSRunLoop.mainRunLoop(), "kCFRunLoopCommonModes");
-            displayLink = dl;
-            return;
-          }
-        }
-      }
-    } catch (_) {}
-    fallbackTimerStop = every(0.033, renderMosaicFrame);
+    firstFrameLogged = false;
+    // Use JinSB native every() timer directly (CADisplayLink selectors do not fire in jinsb resident.js).
+    renderMosaicFrame();
+    displayTimerStop = every(0.033, renderMosaicFrame);
   }
 
   function stopDisplayLoop() {
-    try { if (displayLink) displayLink.invalidate(); } catch (_) {}
-    displayLink = null;
-    try { if (typeof fallbackTimerStop === "function") fallbackTimerStop(); } catch (_) {}
-    fallbackTimerStop = null;
+    try { if (typeof displayTimerStop === "function") displayTimerStop(); } catch (_) {}
+    displayTimerStop = null;
   }
 
   function animateReturnToGrid(animate) {
@@ -1526,6 +1579,7 @@
         } catch (_) {}
       }
       try { if (st) st.removeFromSuperview(); } catch (_) {}
+      try { if (stageWin) stageWin.setHidden_(true); } catch (_) {}
       safeLog("all real icons returned to original grid");
     }
 
@@ -1582,7 +1636,7 @@
 
   function buildCachePath(videoPath, cols, rows, fps, paletteLen, dualBlend, portraitTag) {
     const baseName = String(videoPath).split("/").pop().replace(/[^A-Za-z0-9._-]/g, "_");
-    return discoverDir() + "/cache/" + baseName + "_" + cols + "x" + rows + "_" + fps + "_" + paletteLen + "_" + (dualBlend ? "D" : "S") + "_" + portraitTag + ".json";
+    return discoverDir() + "/cache/v131_" + baseName + "_" + cols + "x" + rows + "_" + fps + "_" + paletteLen + "_" + (dualBlend ? "D" : "S") + "_" + portraitTag + ".json";
   }
 
   function runVideoAnalysis(videoPath, palette, hostView, autoPlayAfter, forceReanalyze) {
@@ -1691,7 +1745,14 @@
           try {
             const cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
             if (cgImg) arr = analyzeFrameCGImage(cgImg, cols, rows, palette, cfg.dualBlend, portraitTag);
-          } catch (_) {}
+            if (idx === 0) {
+              const uniq = new Set();
+              if (arr) { for (let u = 0; u < arr.length; u += 3) uniq.add(arr[u]); }
+              safeLog("frame 0 analyzed: ok=" + (!!arr) + " uniqueIcons=" + uniq.size + " palette=" + palette.length);
+            }
+          } catch (fe) {
+            if (idx === 0) safeLog("frame 0 decode error:", fe);
+          }
           frames.push(arr || new Array(cols * rows * 3).fill(0));
         }
         const pct = Math.round((idx / totalFrames) * 100);
