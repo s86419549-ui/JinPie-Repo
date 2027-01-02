@@ -5,12 +5,12 @@
   {
    "id": "com.jinpie.radial",
    "name": "JinPie",
-   "version": "1.3.0",
+   "version": "1.4.0",
    "author": "s86419549-ui",
-   "description": "AutoHotPie-style radial pie launcher with FloatingButton/WideEdge trigger, tap-to-open + flick hybrid control, ultra-low-RPC caching, 4 nested sub-pies, hover auto-expand, and quick app picker.",
+   "description": "Ultra-fast multi-page AutoHotPie radial launcher: 1-RPC open/close, 3-RPC sub-pie switching, zero touchesMoved Mach traps, zero blur, and instant tap-to-launch.",
    "section": "Launcher",
-   "file": "packages/com.jinpie.radial-1.3.0.json",
-   "sha256": "f5a30c9fdc2297f3f12671a52891cc7299019a7d4a1cd746054686d5a8d140e6",
+   "file": "packages/com.jinpie.radial-1.4.0.json",
+   "sha256": "3fde067a728de34e176c1252bda0d2a2ae29123af8ed0878d36f2974bf5270d7",
    "icon": "icons/com.jinpie.radial.png"
   }
  ],

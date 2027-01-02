@@ -1,10 +1,10 @@
 {
   "id": "com.jinpie.radial",
   "name": "JinPie",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "s86419549-ui",
   "section": "Launcher",
-  "description": "AutoHotPie-style radial pie launcher with FloatingButton/WideEdge trigger, tap-to-open + flick hybrid control, ultra-low-RPC caching, 4 nested sub-pies, hover auto-expand, and quick app picker.",
+  "description": "Ultra-fast multi-page AutoHotPie radial launcher: 1-RPC open/close, 3-RPC sub-pie switching, zero touchesMoved Mach traps, zero blur, and instant tap-to-launch.",
   "prefs": [
     {
       "key": "enabled",
@@ -120,7 +120,7 @@
     },
     {
       "kind": "note",
-      "title": "Tap trigger (<0.35s) to pin pie open, drag to flick-launch, or hold 0.65s for Quick App Picker. Hover a sub-pie slice 0.35s during drag to auto-expand. Supported: bundle IDs, sub:tools, sub:media, sub:social, sub:system, action:flashlight, action:screenshot, action:lock."
+      "title": "Tap trigger (<0.35s) to pin pie open, drag to flick-launch, or hold 0.65s for Quick App Picker. Supported: bundle IDs, sub:tools, sub:media, sub:social, sub:system, action:flashlight, action:screenshot, action:lock."
     }
   ]
 }

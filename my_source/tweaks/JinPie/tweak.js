@@ -1,19 +1,23 @@
-// JinPie v1.1.0 - AutoHotPie-style radial pie launcher for iOS 27 JinSB.
+// JinPie v1.4.0 - Ultra-Low-RPC Multi-Page Radial Pie Launcher for iOS 27 JinSB.
 // Built strictly against verified 34306/jinsb Script.m / Hook.m runtime APIs.
 // Globals used: cls, hook, views, after, every, pref, onPrefs, onSwitch, whenGone, log, device.
 // No Objective-C blocks (@?) are passed from JS.
-// Invariants:
-//   - Always add subviews to getBlurContentView(view) for UIVisualEffectView.
-//   - Lazy-initialize pieWin and pickerCard on first use (boot creates only stripWin).
+// Performance Architecture (v1.4.0):
+//   - Zero touchesMoved Mach traps by default (dragPreview: false).
+//   - Zero UIVisualEffectView blur (0% idle WindowServer compositing cost).
+//   - Pre-built per-pie UIView pages (root + 4 sub-pies): sub-pie switch = 3 RPCs (~2ms).
+//   - Cached ObjC classes/singletons: app launch = 1 RPC, open pie = 1 RPC, close pie = 1 RPC.
+//   - Instant tap response on touchesBegan in interactive mode (cuts finger-lift latency).
+//   - Staggered background pre-warming (no boot hitch) & 60s 1-RPC orientation watchdog.
 
 (function () {
   "use strict";
 
   // =========================================================================
-  // 1. Constants, Config & Cached Palette
+  // 1. Constants, Config & Cached ObjC Singletons / Palette
   // =========================================================================
 
-  const VERSION = "1.3.0";
+  const VERSION = "1.4.0";
 
   const TAG_STRIP_WIN = 4870145;
   const TAG_PIE_WIN = 4870146;
@@ -24,7 +28,6 @@
   const WIN_LEVEL_PIE_DRAG = 2049.0;
   const WIN_LEVEL_PIE_INTERACTIVE = 2051.0;
 
-  // Dual trigger geometries.
   const FLOAT_WIN_W = 56;
   const FLOAT_WIN_H = 56;
   const FLOAT_BTN_SIZE = 44;
@@ -35,7 +38,6 @@
   const WIDE_PILL_W = 10;
   const WIDE_PILL_H = 84;
 
-  // Gesture timing & thresholds.
   const TAP_MAX_MS = 350;
   const LONG_PRESS_SEC = 0.65;
   const HOVER_SUB_SEC = 0.35;
@@ -43,9 +45,7 @@
   const MOVE_THROTTLE_MS = 50;
   const MAX_SLICES = 8;
 
-  // Reusable CGAffineTransform arrays (zero per-move allocations).
   const IDENTITY_TRANSFORM = [1, 0, 0, 1, 0, 0];
-  const ACTIVE_SCALE_TRANSFORM = [1.18, 0, 0, 1.18, 0, 0];
 
   const DEFAULT_SLICES = [
     "com.apple.mobilesafari",
@@ -157,6 +157,56 @@
     [0.24, 0.74, 0.84]
   ];
 
+  // Cached ObjC classes & singletons (cuts repeated cls()/sharedInstance RPCs).
+  const C = {};
+  function getCls(name) {
+    if (!Object.prototype.hasOwnProperty.call(C, name)) {
+      try {
+        C[name] = cls(name) || null;
+      } catch (_) {
+        C[name] = null;
+      }
+    }
+    return C[name];
+  }
+
+  let cachedSharedApp = null;
+  let cachedWorkspace = null;
+  let cachedFlashlight = null;
+  const cachedBadgeColors = {};
+  const cachedFonts = {};
+
+  function getSharedApp() {
+    if (!cachedSharedApp) {
+      try {
+        const UIApp = getCls("UIApplication");
+        if (UIApp) cachedSharedApp = UIApp.sharedApplication();
+      } catch (_) {}
+    }
+    return cachedSharedApp;
+  }
+
+  function getWorkspace() {
+    if (!cachedWorkspace) {
+      try {
+        const WS = getCls("LSApplicationWorkspace");
+        if (WS) cachedWorkspace = WS.defaultWorkspace();
+      } catch (_) {}
+    }
+    return cachedWorkspace;
+  }
+
+  function getFont(size, bold) {
+    const k = (bold ? "b" : "r") + size;
+    if (!cachedFonts[k]) {
+      const UIFont = getCls("UIFont");
+      cachedFonts[k] = bold
+        ? UIFont.boldSystemFontOfSize_(size)
+        : UIFont.systemFontOfSize_(size);
+    }
+    return cachedFonts[k];
+  }
+
   // Runtime caches.
   const sessionOverrides = {};
   const appInfoCache = {};
@@ -173,6 +223,8 @@
   let stripBtnGlyph = null;
   let stripPill = null;
   let stripTouch = null;
+  let triggerCenterX = 365;
+  let triggerCenterY = 440;
 
   // Pie window references (lazy).
   let pieWin = null;
@@ -181,25 +233,33 @@
   let pieContainer = null;
   let pieBackdrop = null;
   let pieRingBorder = null;
-  let pieDividerLayer = null;
+  let piePagesHost = null;
   let pieHub = null;
   let pieHubTitle = null;
   let pieHubSub = null;
-  let pieNodes = [];
   let dividersSupported = true;
 
-  // Differential cache keys (avoid redundant RPCs).
+  // Multi-page pre-built pie cache: pageKey ("root" | "sub:*") -> { view, nodes, items, renderKey }
+  let piePages = {};
+  let activePageKey = null;
+  let activePage = null;
+
+  // Differential state trackers (eliminate redundant RPCs).
   let lastLayoutKey = "";
-  let lastRenderedKey = "";
-  let lastDividerCount = -1;
   let lastHubTitle = "";
   let lastHubSub = "";
   let lastHubIsAccent = false;
-  let lastPieInteractive = null;
+  let pieWinHidden = true;
+  let pieContainerHidden = false;
+  let pickerCardHidden = true;
+  let pieTouchEnabled = false;
+  let pieWinLevel = WIN_LEVEL_PIE_DRAG;
   let pieStageLaidOut = false;
+  let pieContainerCenterX = -9999;
+  let pieContainerCenterY = -9999;
   let lastHapticTime = 0;
   let movedHookInstalled = false;
-  let lastNodeCount = -1;
+  let justHandledPieTap = false;
 
   // Quick App Picker UI references (lazy).
   let pickerCard = null;
@@ -218,9 +278,12 @@
   let pickerPage = 0;
   let pickerAssignMode = false;
   let pickerTargetSlot = 0;
+  let pickerCardOriginX = 0;
+  let pickerCardOriginY = 0;
+  let pickerCardW = 300;
+  let pickerCardH = 420;
 
-  // Gesture / UI state machine.
-  // mode: "idle" | "drag" | "interactive" | "picker"
+  // Gesture / UI state machine: "idle" | "drag" | "interactive" | "picker"
   let mode = "idle";
   let currentSubKey = null;
   let currentItems = [];
@@ -271,8 +334,22 @@
     }
   }
 
+  function parseBoolPref(v, fallback) {
+    if (v === true || v === 1 || v === "1" || v === "true" || v === "TRUE") return true;
+    if (v === false || v === 0 || v === "0" || v === "false" || v === "FALSE") return false;
+    return !!fallback;
+  }
+
   function makeColor(r, g, b, a) {
-    return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a);
+    return getCls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a);
+  }
+
+  function getCachedRGBColor(rgb, alpha) {
+    const k = rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha;
+    if (!cachedBadgeColors[k]) {
+      cachedBadgeColors[k] = makeColor(rgb[0], rgb[1], rgb[2], alpha);
+    }
+    return cachedBadgeColors[k];
   }
 
   function safeCGColor(uiColor) {
@@ -283,9 +360,20 @@
     }
   }
 
-  // Loads all prefs and pre-builds every UIColor / CGColor once.
+  function invalidatePiePages() {
+    const keys = Object.keys(piePages);
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        piePages[keys[i]].view.removeFromSuperview();
+      } catch (_) {}
+    }
+    piePages = {};
+    activePageKey = null;
+    activePage = null;
+  }
+
   function reloadConfigAndPalette() {
-    const enabled = isActive && !!getPref("enabled", true);
+    const enabled = isActive && parseBoolPref(getPref("enabled", true), true);
     const styleRaw = String(getPref("triggerStyle", "FloatingButton"));
     const triggerStyle = styleRaw === "WideEdge" ? "WideEdge" : "FloatingButton";
 
@@ -313,6 +401,9 @@
       }
     }
 
+    const dragPreview = parseBoolPref(getPref("dragPreview", false), false);
+    const prevAccent = cachedCfg ? cachedCfg.accentName : null;
+
     cachedCfg = {
       enabled: enabled,
       triggerStyle: triggerStyle,
@@ -322,75 +413,85 @@
       accentName: accentName,
       accentRGB: ac,
       slices: slices,
-      dragPreview: parseBoolPref(getPref("dragPreview", false), false)
+      dragPreview: dragPreview
     };
 
-    try {
-      const UIColor = cls("UIColor");
-      const clear = UIColor.clearColor();
-      const white98 = UIColor.colorWithWhite_alpha_(1.0, 0.98);
-      const white95 = UIColor.colorWithWhite_alpha_(1.0, 0.95);
-      const white92 = UIColor.colorWithWhite_alpha_(1.0, 0.92);
-      const white90 = UIColor.colorWithWhite_alpha_(1.0, 0.90);
-      const white75 = UIColor.colorWithWhite_alpha_(1.0, 0.75);
-      const white68 = UIColor.colorWithWhite_alpha_(1.0, 0.68);
-      const white65 = UIColor.colorWithWhite_alpha_(1.0, 0.65);
-      const white24 = UIColor.colorWithWhite_alpha_(1.0, 0.24);
-      const white22 = UIColor.colorWithWhite_alpha_(1.0, 0.22);
-      const white14 = UIColor.colorWithWhite_alpha_(1.0, 0.14);
-      const white12 = UIColor.colorWithWhite_alpha_(1.0, 0.12);
-      const white08 = UIColor.colorWithWhite_alpha_(1.0, 0.08);
+    if (!cachedColors || prevAccent !== accentName) {
+      try {
+        const UIColor = getCls("UIColor");
+        const clear = UIColor.clearColor();
+        const white98 = UIColor.colorWithWhite_alpha_(1.0, 0.98);
+        const white95 = UIColor.colorWithWhite_alpha_(1.0, 0.95);
+        const white92 = UIColor.colorWithWhite_alpha_(1.0, 0.92);
+        const white90 = UIColor.colorWithWhite_alpha_(1.0, 0.90);
+        const white75 = UIColor.colorWithWhite_alpha_(1.0, 0.75);
+        const white68 = UIColor.colorWithWhite_alpha_(1.0, 0.68);
+        const white65 = UIColor.colorWithWhite_alpha_(1.0, 0.65);
+        const white24 = UIColor.colorWithWhite_alpha_(1.0, 0.24);
+        const white22 = UIColor.colorWithWhite_alpha_(1.0, 0.22);
+        const white14 = UIColor.colorWithWhite_alpha_(1.0, 0.14);
+        const white12 = UIColor.colorWithWhite_alpha_(1.0, 0.12);
+        const white08 = UIColor.colorWithWhite_alpha_(1.0, 0.08);
 
-      const accentFull = makeColor(ac.r, ac.g, ac.b, 1.0);
-      const accentPill = makeColor(ac.r, ac.g, ac.b, 0.62);
-      const accentSoft = makeColor(ac.r, ac.g, ac.b, 0.34);
-      const accentGlow = makeColor(ac.r, ac.g, ac.b, 0.92);
-      const accentBadge = makeColor(ac.r, ac.g, ac.b, 0.95);
-      const accentAssign = makeColor(ac.r, ac.g, ac.b, 0.55);
+        const accentFull = makeColor(ac.r, ac.g, ac.b, 1.0);
+        const accentPill = makeColor(ac.r, ac.g, ac.b, 0.62);
+        const accentSoft = makeColor(ac.r, ac.g, ac.b, 0.34);
+        const accentGlow = makeColor(ac.r, ac.g, ac.b, 0.92);
+        const accentBadge = makeColor(ac.r, ac.g, ac.b, 0.95);
+        const accentAssign = makeColor(ac.r, ac.g, ac.b, 0.55);
 
-      cachedColors = {
-        clear: clear,
-        stageDim: makeColor(0.0, 0.0, 0.0, 0.20),
-        dark92: makeColor(0.06, 0.08, 0.13, 0.92),
-        dark84: makeColor(0.06, 0.08, 0.13, 0.84),
-        dark65: makeColor(0.06, 0.08, 0.13, 0.65),
-        dark55: makeColor(0.06, 0.08, 0.13, 0.55),
-        dark28: makeColor(0.06, 0.08, 0.13, 0.28),
-        tileBg: makeColor(0.14, 0.18, 0.28, 0.90),
-        floatTint: makeColor(0.07, 0.10, 0.16, 0.56),
-        white98: white98,
-        white95: white95,
-        white92: white92,
-        white90: white90,
-        white75: white75,
-        white68: white68,
-        white65: white65,
-        white24: white24,
-        white22: white22,
-        white14: white14,
-        white12: white12,
-        white08: white08,
-        accentFull: accentFull,
-        accentPill: accentPill,
-        accentSoft: accentSoft,
-        accentGlow: accentGlow,
-        accentBadge: accentBadge,
-        accentAssign: accentAssign,
-        cgClear: safeCGColor(clear),
-        cgWhite65: safeCGColor(white65),
-        cgWhite24: safeCGColor(white24),
-        cgWhite22: safeCGColor(white22),
-        cgDivider: safeCGColor(white14),
-        cgAccentBorder: safeCGColor(accentGlow),
-        cgAccentSubBorder: safeCGColor(accentFull),
-        cgAccentHubBorder: safeCGColor(makeColor(ac.r, ac.g, ac.b, 0.85))
-      };
-    } catch (e) {
-      safeLog("palette cache error:", e);
+        cachedColors = {
+          clear: clear,
+          stageDim: makeColor(0.0, 0.0, 0.0, 0.18),
+          dark92: makeColor(0.06, 0.08, 0.13, 0.92),
+          dark84: makeColor(0.06, 0.08, 0.13, 0.84),
+          dark28: makeColor(0.06, 0.08, 0.13, 0.28),
+          tileBg: makeColor(0.14, 0.18, 0.28, 0.90),
+          floatTint: makeColor(0.07, 0.10, 0.16, 0.56),
+          white98: white98,
+          white95: white95,
+          white92: white92,
+          white90: white90,
+          white75: white75,
+          white68: white68,
+          white65: white65,
+          white24: white24,
+          white22: white22,
+          white14: white14,
+          white12: white12,
+          white08: white08,
+          accentFull: accentFull,
+          accentPill: accentPill,
+          accentSoft: accentSoft,
+          accentGlow: accentGlow,
+          accentBadge: accentBadge,
+          accentAssign: accentAssign,
+          cgClear: safeCGColor(clear),
+          cgWhite65: safeCGColor(white65),
+          cgWhite24: safeCGColor(white24),
+          cgWhite22: safeCGColor(white22),
+          cgDivider: safeCGColor(white14),
+          cgAccentBorder: safeCGColor(accentGlow),
+          cgAccentHubBorder: safeCGColor(makeColor(ac.r, ac.g, ac.b, 0.85))
+        };
+      } catch (e) {
+        safeLog("palette cache error:", e);
+      }
+
+      if (pieHub && cachedColors && cachedColors.cgAccentHubBorder) {
+        try {
+          pieHub.layer().setBorderColor_(cachedColors.cgAccentHubBorder);
+        } catch (_) {}
+      }
+      if (prevAccent !== null) {
+        invalidatePiePages();
+      }
     }
 
-    // Invalidate rendered pie cache so next open reflects new config/palette.
-    lastRenderedKey = "";
+    if (dragPreview && hooksInstalled && !movedHookInstalled) {
+      installMovedHook();
+    }
+
     return cachedCfg;
   }
 
@@ -428,7 +529,7 @@
   }
 
   // =========================================================================
-  // 2. App Resolver & Launcher
+  // 2. App Resolver & Ultra-Fast 1-RPC Launcher
   // =========================================================================
 
   function getAppIcon(bundleId) {
@@ -438,7 +539,7 @@
     }
     let img = null;
     try {
-      const UIImage = cls("UIImage");
+      const UIImage = getCls("UIImage");
       if (UIImage) {
         img = UIImage._applicationIconImageForBundleIdentifier_format_(bundleId, 2);
       }
@@ -495,18 +596,21 @@
     } else {
       const km = KNOWN_META[key];
       let name = km ? km.name : labelFromId(key);
-      try {
-        const ProxyCls = cls("LSApplicationProxy");
-        if (ProxyCls) {
-          const proxy = ProxyCls.applicationProxyForIdentifier_(key);
-          if (proxy) {
-            const loc = proxy.localizedName();
-            if (loc && String(loc).length > 0 && String(loc) !== "(null)") {
-              name = String(loc);
+      // Skip LSApplicationProxy RPC for known built-in/common apps.
+      if (!km) {
+        try {
+          const ProxyCls = getCls("LSApplicationProxy");
+          if (ProxyCls) {
+            const proxy = ProxyCls.applicationProxyForIdentifier_(key);
+            if (proxy) {
+              const loc = proxy.localizedName();
+              if (loc && String(loc).length > 0 && String(loc) !== "(null)") {
+                name = String(loc);
+              }
             }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
       const icon = getAppIcon(key);
       info = {
         entry: key,
@@ -530,8 +634,7 @@
     const list = [];
     const seen = {};
     try {
-      const WS = cls("LSApplicationWorkspace");
-      const ws = WS ? WS.defaultWorkspace() : null;
+      const ws = getWorkspace();
       const apps = ws ? ws.allInstalledApplications() : null;
       if (apps && apps.length) {
         for (let i = 0; i < apps.length; i++) {
@@ -540,11 +643,13 @@
             if (!a) continue;
             const bid = a.applicationIdentifier ? String(a.applicationIdentifier()) : "";
             if (!bid || bid === "null" || seen[bid]) continue;
-            let name = "";
-            try {
-              const loc = a.localizedName();
-              if (loc) name = String(loc);
-            } catch (_) {}
+            let name = KNOWN_META[bid] ? KNOWN_META[bid].name : "";
+            if (!name) {
+              try {
+                const loc = a.localizedName();
+                if (loc) name = String(loc);
+              } catch (_) {}
+            }
             if (!name || name === "null") name = labelFromId(bid);
             seen[bid] = true;
             list.push({ bundleId: bid, name: name });
@@ -579,7 +684,7 @@
   function triggerSelectionHaptic() {
     try {
       if (!selectionGen) {
-        const Gen = cls("UISelectionFeedbackGenerator");
+        const Gen = getCls("UISelectionFeedbackGenerator");
         if (Gen) selectionGen = Gen.alloc().init();
       }
       if (selectionGen) selectionGen.selectionChanged();
@@ -589,7 +694,7 @@
   function triggerImpactHaptic() {
     try {
       if (!impactGen) {
-        const Gen = cls("UIImpactFeedbackGenerator");
+        const Gen = getCls("UIImpactFeedbackGenerator");
         if (Gen) impactGen = Gen.alloc().initWithStyle_(1);
       }
       if (impactGen) impactGen.impactOccurred();
@@ -602,11 +707,13 @@
 
     if (key === "action:flashlight") {
       try {
-        const FC = cls("SBUIFlashlightController");
-        const fc = FC ? FC.sharedInstance() : null;
-        if (fc) {
-          const lv = Number(fc.level());
-          fc.setLevel_(lv ? 0 : 4);
+        if (!cachedFlashlight) {
+          const FC = getCls("SBUIFlashlightController");
+          if (FC) cachedFlashlight = FC.sharedInstance();
+        }
+        if (cachedFlashlight) {
+          const lv = Number(cachedFlashlight.level());
+          cachedFlashlight.setLevel_(lv ? 0 : 4);
           return true;
         }
       } catch (e) {
@@ -617,7 +724,7 @@
 
     if (key === "action:screenshot") {
       try {
-        const app = cls("UIApplication").sharedApplication();
+        const app = getSharedApp();
         if (app) {
           after(0.18, function () {
             try {
@@ -636,7 +743,7 @@
 
     if (key === "action:lock") {
       try {
-        const app = cls("UIApplication").sharedApplication();
+        const app = getSharedApp();
         if (app) {
           app._simulateLockButtonPress();
           return true;
@@ -649,41 +756,30 @@
 
     let ok = false;
     try {
-      const WS = cls("LSApplicationWorkspace");
-      const ws = WS ? WS.defaultWorkspace() : null;
-      if (ws) {
-        ok = !!ws.openApplicationWithBundleID_(key);
-      }
+      const ws = getWorkspace();
+      if (ws) ok = !!ws.openApplicationWithBundleID_(key);
     } catch (e) {
-      safeLog("LSApplicationWorkspace launch error:", e);
+      safeLog("launch error:", e);
       ok = false;
     }
 
     if (!ok) {
       try {
-        const app = cls("UIApplication").sharedApplication();
-        if (app) {
-          ok = !!app.launchApplicationWithIdentifier_suspended_(key, false);
-        }
-      } catch (e) {
-        safeLog("UIApplication launch fallback error:", e);
-        ok = false;
-      }
+        const app = getSharedApp();
+        if (app) ok = !!app.launchApplicationWithIdentifier_suspended_(key, false);
+      } catch (_) {}
     }
 
-    if (!ok) {
-      safeLog("launch failed for:", key);
-    }
     return ok;
   }
 
   // =========================================================================
-  // 3. Overlay Host & Dual Trigger (FloatingButton / WideEdge)
+  // 3. Overlay Host & Zero-Blur Dual Trigger (FloatingButton / WideEdge)
   // =========================================================================
 
   function findActiveWindowScene() {
     try {
-      const app = cls("UIApplication").sharedApplication();
+      const app = getSharedApp();
       const mgr = app ? app.windowSceneManager() : null;
       if (mgr) {
         const active = mgr.activeDisplayWindowScene();
@@ -725,7 +821,7 @@
       }
     } catch (_) {}
     try {
-      const b = cls("UIScreen").mainScreen().bounds();
+      const b = getCls("UIScreen").mainScreen().bounds();
       if (b && b[2] > 0 && b[3] > 0) return [Number(b[2]), Number(b[3])];
     } catch (_) {}
     return [Number(device.width) || 393, Number(device.height) || 852];
@@ -734,8 +830,8 @@
   function getOrientation() {
     let o = 1;
     try {
-      const app = cls("UIApplication").sharedApplication();
-      o = Number(app.activeInterfaceOrientation());
+      const app = getSharedApp();
+      if (app) o = Number(app.activeInterfaceOrientation());
     } catch (_) {}
     return o >= 1 && o <= 4 ? o : 1;
   }
@@ -787,8 +883,7 @@
   }
 
   function makeTouchReceiver(tag, frame) {
-    // UIProgressView isolates our touch hooks without touching SpringBoard controls.
-    const pv = cls("UIProgressView").alloc().initWithFrame_(frame);
+    const pv = getCls("UIProgressView").alloc().initWithFrame_(frame);
     pv.setTag_(tag);
     pv.setBackgroundColor_(cachedColors.clear);
     pv.setProgressTintColor_(cachedColors.clear);
@@ -797,8 +892,6 @@
     pv.setOpaque_(false);
     try {
       pv.setMultipleTouchEnabled_(false);
-    } catch (_) {}
-    try {
       pv.setExclusiveTouch_(true);
     } catch (_) {}
     return pv;
@@ -819,53 +912,10 @@
     } catch (_) {}
   }
 
-  function ensureBlurView(frame, radius) {
-    let effect = null;
-    try {
-      effect = cls("UIBlurEffect").effectWithStyle_(19);
-    } catch (_) {}
-    if (!effect) {
-      try {
-        effect = cls("UIBlurEffect").effectWithStyle_(2);
-      } catch (_) {}
-    }
-    if (effect) {
-      try {
-        const v = cls("UIVisualEffectView").alloc().initWithEffect_(effect);
-        v.setFrame_(frame);
-        v.setUserInteractionEnabled_(false);
-        v.layer().setCornerRadius_(radius);
-        v.setClipsToBounds_(true);
-        return v;
-      } catch (_) {}
-    }
-    const fallback = cls("UIView").alloc().initWithFrame_(frame);
-    fallback.setBackgroundColor_(cachedColors.dark84);
-    fallback.setUserInteractionEnabled_(false);
-    fallback.layer().setCornerRadius_(radius);
-    fallback.setClipsToBounds_(true);
-    return fallback;
-  }
-
-  // Always obtain contentView before adding subviews to UIVisualEffectView.
-  function getBlurContentView(v) {
-    try {
-      if (v && v.respondsToSelector_("contentView")) {
-        const cv = v.contentView();
-        if (cv) return cv;
-      }
-    } catch (_) {}
-    return v;
-  }
-
   function makeLabel(frame, text, fontSize, bold, color, align) {
-    const l = cls("UILabel").alloc().initWithFrame_(frame);
+    const l = getCls("UILabel").alloc().initWithFrame_(frame);
     l.setText_(String(text || ""));
-    l.setFont_(
-      bold
-        ? cls("UIFont").boldSystemFontOfSize_(fontSize)
-        : cls("UIFont").systemFontOfSize_(fontSize)
-    );
+    l.setFont_(getFont(fontSize, bold));
     l.setTextColor_(color);
     l.setTextAlignment_(align === undefined ? 1 : align);
     l.setUserInteractionEnabled_(false);
@@ -884,42 +934,42 @@
     currentOrient = getOrientation();
     currentScene = scene;
 
+    const UIWindow = getCls("UIWindow");
+    const UIView = getCls("UIView");
     const w = scene
-      ? cls("UIWindow").alloc().initWithWindowScene_(scene)
-      : cls("UIWindow").alloc().initWithFrame_([0, 0, FLOAT_WIN_W, FLOAT_WIN_H]);
+      ? UIWindow.alloc().initWithWindowScene_(scene)
+      : UIWindow.alloc().initWithFrame_([0, 0, FLOAT_WIN_W, FLOAT_WIN_H]);
     w.setTag_(TAG_STRIP_WIN);
     w.setWindowLevel_(WIN_LEVEL_STRIP);
     w.setBackgroundColor_(cachedColors.clear);
     w.setClipsToBounds_(false);
     whenGone(w, "setHidden:", 1);
 
-    // FloatingButton: lightweight translucent circle (zero 24/7 WindowServer backdrop blur overhead).
-    const btn = cls("UIView").alloc().initWithFrame_([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE]);
+    const btn = UIView.alloc().initWithFrame_([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE]);
     btn.setBackgroundColor_(cachedColors.dark92);
     btn.setUserInteractionEnabled_(false);
-    btn.layer().setCornerRadius_(FLOAT_BTN_SIZE / 2);
-    btn.layer().setBorderWidth_(1.5);
+    const btnLayer = btn.layer();
+    btnLayer.setCornerRadius_(FLOAT_BTN_SIZE / 2);
+    btnLayer.setBorderWidth_(1.5);
     btn.setClipsToBounds_(true);
-    const btnBody = btn;
 
-    const btnTint = cls("UIView").alloc().initWithFrame_([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE]);
+    const btnTint = UIView.alloc().initWithFrame_([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE]);
     btnTint.setBackgroundColor_(cachedColors.floatTint);
     btnTint.setUserInteractionEnabled_(false);
-    btnBody.addSubview_(btnTint);
+    btn.addSubview_(btnTint);
 
     const btnGlyph = makeLabel([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE], "◈", 20, true, cachedColors.accentFull, 1);
-    btnBody.addSubview_(btnGlyph);
+    btn.addSubview_(btnGlyph);
     w.addSubview_(btn);
 
-    // WideEdge: 10x84pt translucent pill inside 44x150pt touch area.
-    const pill = cls("UIView").alloc().initWithFrame_([0, 0, WIDE_PILL_W, WIDE_PILL_H]);
+    const pill = UIView.alloc().initWithFrame_([0, 0, WIDE_PILL_W, WIDE_PILL_H]);
     pill.setUserInteractionEnabled_(false);
-    pill.layer().setCornerRadius_(WIDE_PILL_W / 2);
-    pill.layer().setBorderWidth_(1.0);
+    const pillLayer = pill.layer();
+    pillLayer.setCornerRadius_(WIDE_PILL_W / 2);
+    pillLayer.setBorderWidth_(1.0);
     pill.setClipsToBounds_(true);
     w.addSubview_(pill);
 
-    // Shared touch receiver covering full trigger window.
     const touch = makeTouchReceiver(TAG_STRIP_TOUCH, [0, 0, FLOAT_WIN_W, FLOAT_WIN_H]);
     w.addSubview_(touch);
 
@@ -950,6 +1000,9 @@
       : (isLeft ? 0 : Math.max(0, currentScreenW - winW));
     const centerY = currentScreenH * (cfg.yPct / 100.0);
     const y = Math.max(48, Math.min(currentScreenH - winH - 48, centerY - winH / 2));
+
+    triggerCenterX = x + winW / 2;
+    triggerCenterY = y + winH / 2;
 
     const winFrame = fixedRect([x, y, winW, winH], currentScreenW, currentScreenH, currentOrient);
     stripWin.setFrame_(winFrame);
@@ -1000,7 +1053,7 @@
   }
 
   // =========================================================================
-  // 4. Radial Pie Renderer (Lazy + Differential Cache + Zero-Path Highlight)
+  // 4. Multi-Page Pre-Built Radial Pie Renderer (1-3 RPC Open & Sub-Pie Switch)
   // =========================================================================
 
   function computePieGeometry(sw, sh) {
@@ -1010,6 +1063,15 @@
     pieIconR = Math.round(pieOuterR * 0.67);
   }
 
+  function computeDefaultPieCenter() {
+    const margin = pieOuterR + 14;
+    const isLeft = cachedCfg && cachedCfg.edgeSide === "Left";
+    const rawX = isLeft ? 160 : currentScreenW - 160;
+    const cx = Math.max(margin, Math.min(currentScreenW - margin, rawX));
+    const cy = Math.max(margin + 24, Math.min(currentScreenH - margin - 24, triggerCenterY));
+    return [cx, cy];
+  }
+
   function buildPieWindow(scene) {
     const size = getScreenSize(scene);
     currentScreenW = size[0];
@@ -1017,16 +1079,19 @@
     currentOrient = getOrientation();
     computePieGeometry(currentScreenW, currentScreenH);
 
+    const UIWindow = getCls("UIWindow");
+    const UIView = getCls("UIView");
+
     const w = scene
-      ? cls("UIWindow").alloc().initWithWindowScene_(scene)
-      : cls("UIWindow").alloc().initWithFrame_([0, 0, currentScreenW, currentScreenH]);
+      ? UIWindow.alloc().initWithWindowScene_(scene)
+      : UIWindow.alloc().initWithFrame_([0, 0, currentScreenW, currentScreenH]);
     w.setTag_(TAG_PIE_WIN);
     w.setWindowLevel_(WIN_LEVEL_PIE_DRAG);
     w.setBackgroundColor_(cachedColors.clear);
     w.setHidden_(true);
     whenGone(w, "setHidden:", 1);
 
-    const stage = cls("UIView").alloc().initWithFrame_([0, 0, currentScreenW, currentScreenH]);
+    const stage = UIView.alloc().initWithFrame_([0, 0, currentScreenW, currentScreenH]);
     stage.setBackgroundColor_(cachedColors.stageDim);
     stage.setUserInteractionEnabled_(true);
     w.addSubview_(stage);
@@ -1036,124 +1101,55 @@
     stage.addSubview_(touch);
 
     const dim = pieOuterR * 2;
-    const container = cls("UIView").alloc().initWithFrame_([0, 0, dim, dim]);
+    const container = UIView.alloc().initWithFrame_([0, 0, dim, dim]);
     container.setBackgroundColor_(cachedColors.clear);
     container.setUserInteractionEnabled_(false);
     container.setClipsToBounds_(false);
     stage.addSubview_(container);
 
-    const backdrop = cls("UIView").alloc().initWithFrame_([0, 0, dim, dim]);
+    const backdrop = UIView.alloc().initWithFrame_([0, 0, dim, dim]);
     backdrop.setBackgroundColor_(cachedColors.dark92);
     backdrop.setUserInteractionEnabled_(false);
     backdrop.layer().setCornerRadius_(pieOuterR);
     backdrop.setClipsToBounds_(true);
     container.addSubview_(backdrop);
 
-    const ringBorder = cls("UIView").alloc().initWithFrame_([0, 0, dim, dim]);
+    const ringBorder = UIView.alloc().initWithFrame_([0, 0, dim, dim]);
     ringBorder.setBackgroundColor_(cachedColors.dark28);
     ringBorder.setUserInteractionEnabled_(false);
-    ringBorder.layer().setCornerRadius_(pieOuterR);
-    ringBorder.layer().setBorderWidth_(1.5);
+    const ringLayer = ringBorder.layer();
+    ringLayer.setCornerRadius_(pieOuterR);
+    ringLayer.setBorderWidth_(1.5);
     if (cachedColors.cgWhite24) {
       try {
-        ringBorder.layer().setBorderColor_(cachedColors.cgWhite24);
+        ringLayer.setBorderColor_(cachedColors.cgWhite24);
       } catch (_) {}
     }
     container.addSubview_(ringBorder);
 
-    // Static divider layer (updated ONLY when slice count changes, never on move).
-    let dividerLayer = null;
-    try {
-      const CAShapeLayer = cls("CAShapeLayer");
-      if (CAShapeLayer) {
-        dividerLayer = CAShapeLayer.layer();
-        dividerLayer.setFrame_([0, 0, dim, dim]);
-        dividerLayer.setLineWidth_(1.0);
-        if (cachedColors.cgDivider) {
-          try {
-            dividerLayer.setStrokeColor_(cachedColors.cgDivider);
-          } catch (_) {}
-        }
-        if (cachedColors.cgClear) {
-          try {
-            dividerLayer.setFillColor_(cachedColors.cgClear);
-          } catch (_) {}
-        }
-        container.layer().addSublayer_(dividerLayer);
-      }
-    } catch (_) {
-      dividersSupported = false;
-      dividerLayer = null;
-    }
+    // Host for pre-built pie pages (root + 4 sub-pies).
+    const pagesHost = UIView.alloc().initWithFrame_([0, 0, dim, dim]);
+    pagesHost.setBackgroundColor_(cachedColors.clear);
+    pagesHost.setUserInteractionEnabled_(false);
+    container.addSubview_(pagesHost);
 
-    // 8 reusable slice nodes with pre-built highlightBg view (no UIBezierPath on drag).
-    const holderSize = 68;
-    const tileSize = 48;
-    const tileOffset = (holderSize - tileSize) / 2;
-    const nodes = [];
-
-    for (let i = 0; i < MAX_SLICES; i++) {
-      const holder = cls("UIView").alloc().initWithFrame_([0, 0, holderSize, holderSize]);
-      holder.setBackgroundColor_(cachedColors.clear);
-      holder.setUserInteractionEnabled_(false);
-      container.addSubview_(holder);
-
-      const highlightBg = cls("UIView").alloc().initWithFrame_([0, 0, holderSize, holderSize]);
-      highlightBg.setBackgroundColor_(cachedColors.accentSoft);
-      highlightBg.layer().setCornerRadius_(holderSize / 2);
-      highlightBg.layer().setBorderWidth_(2.0);
-      if (cachedColors.cgAccentBorder) {
-        try {
-          highlightBg.layer().setBorderColor_(cachedColors.cgAccentBorder);
-        } catch (_) {}
-      }
-      highlightBg.setAlpha_(0.0);
-      highlightBg.setUserInteractionEnabled_(false);
-      holder.addSubview_(highlightBg);
-
-      const tile = cls("UIView").alloc().initWithFrame_([tileOffset, tileOffset, tileSize, tileSize]);
-      tile.setBackgroundColor_(cachedColors.tileBg);
-      tile.layer().setCornerRadius_(13);
-      tile.layer().setBorderWidth_(1.5);
-      tile.setClipsToBounds_(true);
-      if (cachedColors.cgWhite22) {
-        try {
-          tile.layer().setBorderColor_(cachedColors.cgWhite22);
-        } catch (_) {}
-      }
-      holder.addSubview_(tile);
-
-      const iconView = cls("UIImageView").alloc().initWithFrame_([2, 2, tileSize - 4, tileSize - 4]);
-      iconView.setContentMode_(2);
-      iconView.layer().setCornerRadius_(10);
-      iconView.setClipsToBounds_(true);
-      iconView.setHidden_(true);
-      tile.addSubview_(iconView);
-
-      const glyphLabel = makeLabel([0, 0, tileSize, tileSize], "?", 18, true, cachedColors.white98, 1);
-      tile.addSubview_(glyphLabel);
-
-      const subBadge = makeLabel([holderSize - 22, holderSize - 22, 20, 20], "◈", 12, true, cachedColors.white98, 1);
-      subBadge.setBackgroundColor_(cachedColors.accentBadge);
-      subBadge.layer().setCornerRadius_(10);
-      subBadge.setClipsToBounds_(true);
-      subBadge.setHidden_(true);
-      holder.addSubview_(subBadge);
-
-      nodes.push({ holder, highlightBg, tile, iconView, glyphLabel, subBadge });
-    }
-
-    // Center hub.
+    // Center hub (stays on top of pagesHost).
     const hubDim = pieHubR * 2;
-    const hub = cls("UIView").alloc().initWithFrame_([
+    const hub = UIView.alloc().initWithFrame_([
       pieOuterR - pieHubR,
       pieOuterR - pieHubR,
       hubDim,
       hubDim
     ]);
     hub.setBackgroundColor_(cachedColors.dark92);
-    hub.layer().setCornerRadius_(pieHubR);
-    hub.layer().setBorderWidth_(2.0);
+    const hubLayer = hub.layer();
+    hubLayer.setCornerRadius_(pieHubR);
+    hubLayer.setBorderWidth_(2.0);
+    if (cachedColors.cgAccentHubBorder) {
+      try {
+        hubLayer.setBorderColor_(cachedColors.cgAccentHubBorder);
+      } catch (_) {}
+    }
     hub.setUserInteractionEnabled_(false);
     hub.setClipsToBounds_(true);
     container.addSubview_(hub);
@@ -1161,7 +1157,7 @@
     const hubTitle = makeLabel([6, pieHubR - 17, hubDim - 12, 20], "JinPie", 13, true, cachedColors.white98, 1);
     hub.addSubview_(hubTitle);
 
-    const hubSub = makeLabel([6, pieHubR + 2, hubDim - 12, 15], "Slide", 10, false, cachedColors.white68, 1);
+    const hubSub = makeLabel([6, pieHubR + 2, hubDim - 12, 15], "Tap / Slide", 10, false, cachedColors.white68, 1);
     hub.addSubview_(hubSub);
 
     pieWin = w;
@@ -1170,29 +1166,34 @@
     pieContainer = container;
     pieBackdrop = backdrop;
     pieRingBorder = ringBorder;
-    pieDividerLayer = dividerLayer;
+    piePagesHost = pagesHost;
     pieHub = hub;
     pieHubTitle = hubTitle;
     pieHubSub = hubSub;
-    pieNodes = nodes;
+
+    piePages = {};
+    activePageKey = null;
+    activePage = null;
 
     lastLayoutKey = "";
-    lastRenderedKey = "";
-    lastDividerCount = -1;
     lastHubTitle = "JinPie";
-    lastHubSub = "Slide";
+    lastHubSub = "Tap / Slide";
     lastHubIsAccent = false;
-    lastPieInteractive = false;
+    pieWinHidden = true;
+    pieContainerHidden = false;
+    pieTouchEnabled = false;
+    pieWinLevel = WIN_LEVEL_PIE_DRAG;
+    pieContainerCenterX = -9999;
+    pieContainerCenterY = -9999;
   }
 
   function ensurePieWindow() {
-    if (pieWin && pieStage && pieContainer) return true;
+    if (pieWin && pieStage && pieContainer && piePagesHost) return true;
     const scene = currentScene || findActiveWindowScene();
     if (!scene) return false;
     currentScene = scene;
     buildPieWindow(scene);
-    layoutPieStage();
-    safeLog("step: pie window ready");
+    layoutPieStage(true);
     return !!(pieWin && pieStage && pieContainer);
   }
 
@@ -1200,7 +1201,6 @@
     if (!ensurePieWindow()) return false;
     if (pickerCard) return true;
     buildPickerCard(pieStage);
-    safeLog("step: picker ready");
     return !!pickerCard;
   }
 
@@ -1208,6 +1208,7 @@
     if (!pieWin || !pieStage || !pieTouch) return;
     if (pieStageLaidOut && !force) return;
     pieStageLaidOut = true;
+
     const size = getScreenSize(currentScene);
     const sw = size[0];
     const sh = size[1];
@@ -1242,107 +1243,178 @@
     pieBackdrop.layer().setCornerRadius_(pieOuterR);
     pieRingBorder.setFrame_([0, 0, dim, dim]);
     pieRingBorder.layer().setCornerRadius_(pieOuterR);
-    if (pieDividerLayer) pieDividerLayer.setFrame_([0, 0, dim, dim]);
+    piePagesHost.setFrame_([0, 0, dim, dim]);
     pieHub.setFrame_([pieOuterR - pieHubR, pieOuterR - pieHubR, hubDim, hubDim]);
     pieHub.layer().setCornerRadius_(pieHubR);
     pieHubTitle.setFrame_([6, pieHubR - 17, hubDim - 12, 20]);
     pieHubSub.setFrame_([6, pieHubR + 2, hubDim - 12, 15]);
 
+    const defCenter = computeDefaultPieCenter();
+    pieCenterX = defCenter[0];
+    pieCenterY = defCenter[1];
+    pieContainerCenterX = pieCenterX;
+    pieContainerCenterY = pieCenterY;
+    pieContainer.setCenter_([pieCenterX, pieCenterY]);
+
     if (pickerCard) {
+      pickerCardOriginX = (sw - pickerCardW) / 2;
+      pickerCardOriginY = (sh - pickerCardH) / 2;
       pickerCard.setCenter_([sw / 2, sh / 2]);
     }
 
-    // Geometry may have changed, so invalidate slice positions.
-    lastRenderedKey = "";
+    invalidatePiePages();
   }
 
-  function animateContainerEntry() {
-    try {
-      const CA = cls("CABasicAnimation");
-      if (!CA || !pieContainer) return;
-      const anim = CA.animationWithKeyPath_("transform.scale");
-      anim.setFromValue_(0.88);
-      anim.setToValue_(1.0);
-      anim.setDuration_(0.13);
-      try {
-        anim.setTimingFunction_(cls("CAMediaTimingFunction").functionWithName_("easeOut"));
-      } catch (_) {}
-      pieContainer.layer().addAnimation_forKey_(anim, "jinpie.pop");
-    } catch (_) {}
-  }
-
-  function updateDividers(count) {
-    if (!dividersSupported || !pieDividerLayer || count === lastDividerCount) return;
-    lastDividerCount = count;
-    try {
-      const BP = cls("UIBezierPath");
-      if (!BP) return;
-      const path = BP.bezierPath();
-      const step = (2 * Math.PI) / count;
-      const cx = pieOuterR;
-      const cy = pieOuterR;
-      for (let i = 0; i < count; i++) {
-        const a = -Math.PI / 2 - step / 2 + i * step;
-        path.moveToPoint_([cx + Math.cos(a) * (pieHubR + 2), cy + Math.sin(a) * (pieHubR + 2)]);
-        path.addLineToPoint_([cx + Math.cos(a) * (pieOuterR - 2), cy + Math.sin(a) * (pieOuterR - 2)]);
-      }
-      pieDividerLayer.setPath_(path.CGPath());
-    } catch (_) {
-      dividersSupported = false;
+  function getItemsForPageKey(pageKey) {
+    if (pageKey && pageKey !== "root" && SUB_PIES[pageKey]) {
+      return SUB_PIES[pageKey].items.slice(0, MAX_SLICES);
     }
+    return cachedCfg.slices.slice(0, MAX_SLICES);
   }
 
-  function populatePieSlices(items) {
+  function buildPiePage(pageKey) {
+    const items = getItemsForPageKey(pageKey);
     const count = items.length;
-    const countChanged = (count !== lastNodeCount);
-    const step = (2 * Math.PI) / count;
+    const renderKey = pageKey + "|" + items.join(",") + "|" + cachedCfg.accentName + "|" + pieOuterR;
 
-    for (let i = 0; i < MAX_SLICES; i++) {
-      const node = pieNodes[i];
-      if (i >= count) {
-        if (countChanged) node.holder.setHidden_(true);
-        continue;
+    const existing = piePages[pageKey];
+    if (existing && existing.renderKey === renderKey) {
+      return existing;
+    }
+    if (existing) {
+      try {
+        existing.view.removeFromSuperview();
+      } catch (_) {}
+      if (activePageKey === pageKey) {
+        activePageKey = null;
+        activePage = null;
       }
+    }
+
+    const UIView = getCls("UIView");
+    const UIImageView = getCls("UIImageView");
+    const dim = pieOuterR * 2;
+    const pageView = UIView.alloc().initWithFrame_([0, 0, dim, dim]);
+    pageView.setBackgroundColor_(cachedColors.clear);
+    pageView.setUserInteractionEnabled_(false);
+    pageView.setHidden_(true);
+
+    // Pre-baked static divider lines for this page.
+    if (dividersSupported && count > 1) {
+      try {
+        const CAShapeLayer = getCls("CAShapeLayer");
+        const BP = getCls("UIBezierPath");
+        if (CAShapeLayer && BP) {
+          const dl = CAShapeLayer.layer();
+          dl.setFrame_([0, 0, dim, dim]);
+          dl.setLineWidth_(1.0);
+          if (cachedColors.cgDivider) dl.setStrokeColor_(cachedColors.cgDivider);
+          if (cachedColors.cgClear) dl.setFillColor_(cachedColors.cgClear);
+          const path = BP.bezierPath();
+          const step = (2 * Math.PI) / count;
+          const cx = pieOuterR;
+          const cy = pieOuterR;
+          for (let i = 0; i < count; i++) {
+            const a = -Math.PI / 2 - step / 2 + i * step;
+            path.moveToPoint_([cx + Math.cos(a) * (pieHubR + 2), cy + Math.sin(a) * (pieHubR + 2)]);
+            path.addLineToPoint_([cx + Math.cos(a) * (pieOuterR - 2), cy + Math.sin(a) * (pieOuterR - 2)]);
+          }
+          dl.setPath_(path.CGPath());
+          pageView.layer().addSublayer_(dl);
+        }
+      } catch (_) {
+        dividersSupported = false;
+      }
+    }
+
+    const holderSize = 68;
+    const tileSize = 48;
+    const tileOffset = (holderSize - tileSize) / 2;
+    const step = (2 * Math.PI) / count;
+    const nodes = [];
+
+    for (let i = 0; i < count; i++) {
       const info = resolveAppInfo(items[i]);
-      if (countChanged) {
-        const angle = -Math.PI / 2 + i * step;
-        const nx = pieOuterR + Math.cos(angle) * pieIconR;
-        const ny = pieOuterR + Math.sin(angle) * pieIconR;
-        node.holder.setHidden_(false);
-        node.holder.setCenter_([nx, ny]);
+      const angle = -Math.PI / 2 + i * step;
+      const nx = pieOuterR + Math.cos(angle) * pieIconR;
+      const ny = pieOuterR + Math.sin(angle) * pieIconR;
+
+      const holder = UIView.alloc().initWithFrame_([
+        nx - holderSize / 2,
+        ny - holderSize / 2,
+        holderSize,
+        holderSize
+      ]);
+      holder.setBackgroundColor_(cachedColors.clear);
+      holder.setUserInteractionEnabled_(false);
+      pageView.addSubview_(holder);
+
+      let highlightBg = null;
+      if (cachedCfg.dragPreview) {
+        highlightBg = UIView.alloc().initWithFrame_([0, 0, holderSize, holderSize]);
+        highlightBg.setBackgroundColor_(cachedColors.accentSoft);
+        const hlLayer = highlightBg.layer();
+        hlLayer.setCornerRadius_(holderSize / 2);
+        hlLayer.setBorderWidth_(2.0);
+        if (cachedColors.cgAccentBorder) {
+          try {
+            hlLayer.setBorderColor_(cachedColors.cgAccentBorder);
+          } catch (_) {}
+        }
+        highlightBg.setAlpha_(0.0);
+        highlightBg.setUserInteractionEnabled_(false);
+        holder.addSubview_(highlightBg);
       }
+
+      const tile = UIView.alloc().initWithFrame_([tileOffset, tileOffset, tileSize, tileSize]);
+      tile.setBackgroundColor_(info.icon ? cachedColors.tileBg : getCachedRGBColor(info.rgb, 0.92));
+      const tileLayer = tile.layer();
+      tileLayer.setCornerRadius_(13);
+      tileLayer.setBorderWidth_(1.5);
+      tile.setClipsToBounds_(true);
+      if (cachedColors.cgWhite22) {
+        try {
+          tileLayer.setBorderColor_(cachedColors.cgWhite22);
+        } catch (_) {}
+      }
+      holder.addSubview_(tile);
 
       if (info.icon) {
-        node.iconView.setImage_(info.icon);
-        node.iconView.setHidden_(false);
-        node.glyphLabel.setHidden_(true);
+        const iconView = UIImageView.alloc().initWithFrame_([2, 2, tileSize - 4, tileSize - 4]);
+        iconView.setContentMode_(2);
+        iconView.layer().setCornerRadius_(10);
+        iconView.setClipsToBounds_(true);
+        iconView.setImage_(info.icon);
+        tile.addSubview_(iconView);
       } else {
-        node.iconView.setHidden_(true);
-        node.glyphLabel.setHidden_(false);
-        node.glyphLabel.setText_(info.glyph);
-        node.tile.setBackgroundColor_(makeColor(info.rgb[0], info.rgb[1], info.rgb[2], 0.92));
+        const glyphLabel = makeLabel([0, 0, tileSize, tileSize], info.glyph, 18, true, cachedColors.white98, 1);
+        tile.addSubview_(glyphLabel);
       }
 
       if (info.isSub) {
-        node.subBadge.setBackgroundColor_(cachedColors.accentBadge);
-        node.subBadge.setHidden_(false);
-      } else {
-        node.subBadge.setHidden_(true);
+        const subBadge = makeLabel([holderSize - 22, holderSize - 22, 20, 20], "◈", 12, true, cachedColors.white98, 1);
+        subBadge.setBackgroundColor_(cachedColors.accentBadge);
+        subBadge.layer().setCornerRadius_(10);
+        subBadge.setClipsToBounds_(true);
+        holder.addSubview_(subBadge);
       }
+
+      nodes.push({ highlightBg: highlightBg });
     }
 
-    if (countChanged) {
-      lastNodeCount = count;
-      updateDividers(count);
-      if (cachedColors.cgAccentHubBorder) {
-        try {
-          pieHub.layer().setBorderColor_(cachedColors.cgAccentHubBorder);
-        } catch (_) {}
-      }
-    }
+    piePagesHost.addSubview_(pageView);
+
+    const pageObj = {
+      key: pageKey,
+      view: pageView,
+      nodes: nodes,
+      items: items,
+      renderKey: renderKey
+    };
+    piePages[pageKey] = pageObj;
+    return pageObj;
   }
 
-  // Updates hub labels with differential guards (0 RPCs when unchanged).
   function setHubText(title, sub, useAccent) {
     if (!pieHubTitle || !pieHubSub) return;
     if (title !== lastHubTitle) {
@@ -1359,15 +1431,11 @@
     }
   }
 
-  function updateHubForSlice(idx) {
-    if (idx >= 0 && idx < currentItems.length) {
-      const info = resolveAppInfo(currentItems[idx]);
-      setHubText(info.name, info.isSub ? "Hold / Open" : info.isAction ? "Action" : "Launch", true);
-    } else if (currentSubKey) {
-      const sub = SUB_PIES[currentSubKey];
-      setHubText(sub ? sub.title : "Sub-Pie", "← Back", false);
+  function updateHubForPage(subKey) {
+    if (subKey && SUB_PIES[subKey]) {
+      setHubText(SUB_PIES[subKey].title, "← Back", false);
     } else {
-      setHubText("JinPie", mode === "interactive" ? "Tap / Close" : "Slide", false);
+      setHubText("JinPie", "Tap / Slide", false);
     }
   }
 
@@ -1386,47 +1454,47 @@
       try {
         if (hoverToken !== myHover || mode !== "drag" || activeSliceIdx !== idx) return;
         triggerImpactHaptic();
-        openPie(entry, lastTouchX, lastTouchY, false);
+        openPie(entry, pieCenterX, pieCenterY, false);
       } catch (e) {
         safeLog("hover expand error:", e);
       }
     });
   }
 
-  // Ultra-lightweight highlight switch: 2 RPCs per deselected/selected node, zero UIBezierPath.
+  function resetActiveHighlightFast() {
+    if (activeSliceIdx >= 0 && activePage && activeSliceIdx < activePage.nodes.length) {
+      const hl = activePage.nodes[activeSliceIdx].highlightBg;
+      if (hl) hl.setAlpha_(0.0);
+    }
+    activeSliceIdx = -1;
+  }
+
   function setActiveSlice(nextIdx) {
     if (nextIdx === activeSliceIdx) return;
     const prevIdx = activeSliceIdx;
     activeSliceIdx = nextIdx;
 
-    if (prevIdx >= 0 && prevIdx < pieNodes.length) {
-      pieNodes[prevIdx].highlightBg.setAlpha_(0.0);
-    }
-
-    if (nextIdx >= 0 && nextIdx < pieNodes.length) {
-      pieNodes[nextIdx].highlightBg.setAlpha_(1.0);
-      const now = Date.now();
-      if (now - lastHapticTime >= 90) {
-        lastHapticTime = now;
-        triggerSelectionHaptic();
+    if (activePage) {
+      if (prevIdx >= 0 && prevIdx < activePage.nodes.length) {
+        const prevHl = activePage.nodes[prevIdx].highlightBg;
+        if (prevHl) prevHl.setAlpha_(0.0);
       }
-      if (pieHubTitle) {
+      if (nextIdx >= 0 && nextIdx < activePage.nodes.length) {
+        const nextHl = activePage.nodes[nextIdx].highlightBg;
+        if (nextHl) nextHl.setAlpha_(1.0);
+        const now = Date.now();
+        if (now - lastHapticTime >= 90) {
+          lastHapticTime = now;
+          triggerSelectionHaptic();
+        }
         const info = resolveAppInfo(currentItems[nextIdx]);
-        pieHubTitle.setText_(info.isSub ? (info.name + " >") : info.name);
+        setHubText(info.isSub ? (info.name + " >") : info.name, info.isSub ? "Hold / Open" : "Launch", true);
+      } else {
+        updateHubForPage(currentSubKey);
       }
-    } else if (pieHubTitle) {
-      const sub = currentSubKey ? SUB_PIES[currentSubKey] : null;
-      pieHubTitle.setText_(sub ? ("< " + sub.title) : "JinPie");
     }
 
     scheduleSubHoverIfNeeded(nextIdx);
-  }
-
-  function resetActiveHighlightFast() {
-    if (activeSliceIdx >= 0 && activeSliceIdx < pieNodes.length) {
-      pieNodes[activeSliceIdx].highlightBg.setAlpha_(0.0);
-    }
-    activeSliceIdx = -1;
   }
 
   function sliceIndexForPoint(px, py) {
@@ -1443,75 +1511,108 @@
     return Math.floor(shifted / step) % count;
   }
 
+  // Ultra-fast open/switch: 1 RPC on repeat open, 3 RPCs on sub-pie switch!
   function openPie(subKey, anchorX, anchorY, interactive) {
     if (!ensurePieWindow()) return;
-    layoutPieStage();
+    layoutPieStage(false);
 
     const nextSub = subKey || null;
-    const nextItems = nextSub && SUB_PIES[nextSub]
-      ? SUB_PIES[nextSub].items.slice(0, MAX_SLICES)
-      : cachedCfg.slices.slice(0, MAX_SLICES);
+    const pageKey = nextSub && SUB_PIES[nextSub] ? nextSub : "root";
+    const page = buildPiePage(pageKey);
 
-    currentSubKey = nextSub;
-    currentItems = nextItems;
-
-    const margin = pieOuterR + 14;
-    if (anchorX === null || anchorY === null) {
-      const isLeft = cachedCfg.edgeSide === "Left";
-      const startX = isLeft ? 16 : currentScreenW - 16;
-      anchorX = isLeft ? startX + 120 : startX - 120;
-      anchorY = currentScreenH * (cachedCfg.yPct / 100.0);
-    }
-
-    pieCenterX = Math.max(margin, Math.min(currentScreenW - margin, anchorX));
-    pieCenterY = Math.max(margin + 24, Math.min(currentScreenH - margin - 24, anchorY));
-
-    const nextMode = interactive ? "interactive" : "drag";
-    const renderKey = (nextSub || "root") + "|" + nextItems.join(",") + "|" + cachedCfg.accentName + "|" + pieOuterR;
-
-    // Fast path: reuse existing rendered nodes when content/accent/geometry match.
-    if (renderKey !== lastRenderedKey) {
-      lastRenderedKey = renderKey;
-      populatePieSlices(nextItems);
-      activeSliceIdx = -1;
+    if (activePageKey !== pageKey) {
+      resetActiveHighlightFast();
+      if (activePage) activePage.view.setHidden_(true);
+      page.view.setHidden_(false);
+      activePageKey = pageKey;
+      activePage = page;
+      updateHubForPage(nextSub);
     } else {
       resetActiveHighlightFast();
     }
 
-    pieContainer.setCenter_([pieCenterX, pieCenterY]);
-    pieContainer.setHidden_(false);
-    if (pickerCard) pickerCard.setHidden_(true);
+    currentSubKey = nextSub;
+    currentItems = page.items;
 
-    mode = nextMode;
-    if (lastPieInteractive !== !!interactive) {
-      lastPieInteractive = !!interactive;
-      pieWin.setWindowLevel_(interactive ? WIN_LEVEL_PIE_INTERACTIVE : WIN_LEVEL_PIE_DRAG);
-      pieTouch.setUserInteractionEnabled_(!!interactive);
+    const margin = pieOuterR + 14;
+    let cx = anchorX;
+    let cy = anchorY;
+    if (cx === null || cy === null || cx === undefined || cy === undefined) {
+      const defC = computeDefaultPieCenter();
+      cx = defC[0];
+      cy = defC[1];
+    } else {
+      cx = Math.max(margin, Math.min(currentScreenW - margin, cx));
+      cy = Math.max(margin + 24, Math.min(currentScreenH - margin - 24, cy));
     }
 
-    updateHubForSlice(-1);
-    pieWin.setHidden_(false);
+    pieCenterX = cx;
+    pieCenterY = cy;
+    if (Math.abs(cx - pieContainerCenterX) > 1 || Math.abs(cy - pieContainerCenterY) > 1) {
+      pieContainerCenterX = cx;
+      pieContainerCenterY = cy;
+      pieContainer.setCenter_([cx, cy]);
+    }
+
+    if (pieContainerHidden) {
+      pieContainerHidden = false;
+      pieContainer.setHidden_(false);
+    }
+    if (pickerCard && !pickerCardHidden) {
+      pickerCardHidden = true;
+      pickerCard.setHidden_(true);
+    }
+
+    mode = interactive ? "interactive" : "drag";
+
+    const wantLevel = interactive ? WIN_LEVEL_PIE_INTERACTIVE : WIN_LEVEL_PIE_DRAG;
+    if (pieWinLevel !== wantLevel) {
+      pieWinLevel = wantLevel;
+      pieWin.setWindowLevel_(wantLevel);
+    }
+    const wantTouch = !!interactive;
+    if (pieTouchEnabled !== wantTouch) {
+      pieTouchEnabled = wantTouch;
+      pieTouch.setUserInteractionEnabled_(wantTouch);
+    }
+
+    if (pieWinHidden) {
+      pieWinHidden = false;
+      pieWin.setHidden_(false);
+    }
   }
 
+  // UI-first close: hides window on the very 1st RPC.
   function closePie() {
     cancelHoverTimer();
     resetActiveHighlightFast();
     mode = "idle";
     currentSubKey = null;
-    if (pieTouch && lastPieInteractive !== false) {
-      lastPieInteractive = false;
+
+    if (pieWin && !pieWinHidden) {
+      pieWinHidden = true;
+      pieWin.setHidden_(true);
+    }
+    if (pieTouch && pieTouchEnabled) {
+      pieTouchEnabled = false;
       pieTouch.setUserInteractionEnabled_(false);
     }
-    if (pickerCard) pickerCard.setHidden_(true);
-    if (pieContainer) pieContainer.setHidden_(false);
-    if (pieWin) {
+    if (pieWin && pieWinLevel !== WIN_LEVEL_PIE_DRAG) {
+      pieWinLevel = WIN_LEVEL_PIE_DRAG;
       pieWin.setWindowLevel_(WIN_LEVEL_PIE_DRAG);
-      pieWin.setHidden_(true);
+    }
+    if (pickerCard && !pickerCardHidden) {
+      pickerCardHidden = true;
+      pickerCard.setHidden_(true);
+    }
+    if (pieContainer && pieContainerHidden) {
+      pieContainerHidden = false;
+      pieContainer.setHidden_(false);
     }
   }
 
   // =========================================================================
-  // 5. Quick App Picker Overlay (Lazy, UIVisualEffectView.contentView Safe)
+  // 5. Quick App Picker Overlay (Lazy, Zero-Blur)
   // =========================================================================
 
   function pointInRect(px, py, r) {
@@ -1519,48 +1620,53 @@
   }
 
   function buildPickerCard(stage) {
-    const cw = 300;
-    const ch = 420;
-    const card = ensureBlurView([0, 0, cw, ch], 24);
-    const cardBody = getBlurContentView(card);
-    card.setCenter_([currentScreenW / 2, currentScreenH / 2]);
-    card.setHidden_(true);
-    card.layer().setBorderWidth_(1.5);
+    const cw = pickerCardW;
+    const ch = pickerCardH;
+    const UIView = getCls("UIView");
+    const UIImageView = getCls("UIImageView");
+
+    const card = UIView.alloc().initWithFrame_([0, 0, cw, ch]);
+    card.setBackgroundColor_(cachedColors.dark92);
+    card.setUserInteractionEnabled_(false);
+    const cardLayer = card.layer();
+    cardLayer.setCornerRadius_(24);
+    cardLayer.setBorderWidth_(1.5);
     if (cachedColors.cgWhite22) {
       try {
-        card.layer().setBorderColor_(cachedColors.cgWhite22);
+        cardLayer.setBorderColor_(cachedColors.cgWhite22);
       } catch (_) {}
     }
+    card.setClipsToBounds_(true);
+    pickerCardOriginX = (currentScreenW - cw) / 2;
+    pickerCardOriginY = (currentScreenH - ch) / 2;
+    card.setCenter_([currentScreenW / 2, currentScreenH / 2]);
+    card.setHidden_(true);
+    pickerCardHidden = true;
     stage.addSubview_(card);
 
-    const tint = cls("UIView").alloc().initWithFrame_([0, 0, cw, ch]);
-    tint.setBackgroundColor_(cachedColors.dark55);
-    tint.setUserInteractionEnabled_(false);
-    cardBody.addSubview_(tint);
-
     pickerTitleLabel = makeLabel([18, 14, 180, 26], "Quick App Picker", 17, true, cachedColors.white98, 0);
-    cardBody.addSubview_(pickerTitleLabel);
+    card.addSubview_(pickerTitleLabel);
 
     pickerCloseRect = [cw - 48, 12, 34, 30];
     const closeBtn = makeLabel(pickerCloseRect, "✕", 16, true, cachedColors.white90, 1);
     closeBtn.setBackgroundColor_(cachedColors.white14);
     closeBtn.layer().setCornerRadius_(15);
     closeBtn.setClipsToBounds_(true);
-    cardBody.addSubview_(closeBtn);
+    card.addSubview_(closeBtn);
 
     pickerModeRect = [16, 48, 134, 30];
     pickerModeLabel = makeLabel(pickerModeRect, "Mode: Launch", 12, true, cachedColors.white98, 1);
     pickerModeLabel.setBackgroundColor_(cachedColors.white14);
     pickerModeLabel.layer().setCornerRadius_(10);
     pickerModeLabel.setClipsToBounds_(true);
-    cardBody.addSubview_(pickerModeLabel);
+    card.addSubview_(pickerModeLabel);
 
     pickerSlotRect = [158, 48, 126, 30];
     pickerSlotLabel = makeLabel(pickerSlotRect, "Slice: #1", 12, true, cachedColors.white95, 1);
     pickerSlotLabel.setBackgroundColor_(cachedColors.white12);
     pickerSlotLabel.layer().setCornerRadius_(10);
     pickerSlotLabel.setClipsToBounds_(true);
-    cardBody.addSubview_(pickerSlotLabel);
+    card.addSubview_(pickerSlotLabel);
 
     pickerTiles = [];
     pickerTileRects = [];
@@ -1581,14 +1687,14 @@
       const r = [rx, ry, tileW, tileH];
       pickerTileRects.push(r);
 
-      const tile = cls("UIView").alloc().initWithFrame_(r);
+      const tile = UIView.alloc().initWithFrame_(r);
       tile.setBackgroundColor_(cachedColors.white08);
       tile.layer().setCornerRadius_(12);
       tile.setClipsToBounds_(true);
       tile.setUserInteractionEnabled_(false);
-      cardBody.addSubview_(tile);
+      card.addSubview_(tile);
 
-      const iconV = cls("UIImageView").alloc().initWithFrame_([(tileW - 34) / 2, 6, 34, 34]);
+      const iconV = UIImageView.alloc().initWithFrame_([(tileW - 34) / 2, 6, 34, 34]);
       iconV.setContentMode_(2);
       iconV.layer().setCornerRadius_(8);
       iconV.setClipsToBounds_(true);
@@ -1611,17 +1717,17 @@
     prevBtn.setBackgroundColor_(cachedColors.white12);
     prevBtn.layer().setCornerRadius_(10);
     prevBtn.setClipsToBounds_(true);
-    cardBody.addSubview_(prevBtn);
+    card.addSubview_(prevBtn);
 
     pickerPageLabel = makeLabel([96, ch - 42, 108, 30], "1 / 1", 12, false, cachedColors.white75, 1);
-    cardBody.addSubview_(pickerPageLabel);
+    card.addSubview_(pickerPageLabel);
 
     pickerNextRect = [cw - 88, ch - 42, 72, 30];
     const nextBtn = makeLabel(pickerNextRect, "Next ›", 12, true, cachedColors.white95, 1);
     nextBtn.setBackgroundColor_(cachedColors.white12);
     nextBtn.layer().setCornerRadius_(10);
     nextBtn.setClipsToBounds_(true);
-    cardBody.addSubview_(nextBtn);
+    card.addSubview_(nextBtn);
 
     pickerCard = card;
   }
@@ -1663,7 +1769,7 @@
         slot.iconV.setHidden_(true);
         slot.glyphL.setHidden_(false);
         slot.glyphL.setText_(glyphFromName(app.name));
-        slot.glyphL.setBackgroundColor_(makeColor(rgb[0], rgb[1], rgb[2], 0.9));
+        slot.glyphL.setBackgroundColor_(getCachedRGBColor(rgb, 0.9));
       }
     }
   }
@@ -1671,17 +1777,32 @@
   function openPicker() {
     if (!ensurePickerCard()) return;
     cancelHoverTimer();
-    layoutPieStage();
+    layoutPieStage(false);
     mode = "picker";
     currentSubKey = null;
     resetActiveHighlightFast();
-    pieContainer.setHidden_(true);
-    pickerCard.setHidden_(false);
-    lastPieInteractive = true;
-    pieWin.setWindowLevel_(WIN_LEVEL_PIE_INTERACTIVE);
-    pieTouch.setUserInteractionEnabled_(true);
+
+    if (!pieContainerHidden) {
+      pieContainerHidden = true;
+      pieContainer.setHidden_(true);
+    }
+    if (pickerCardHidden) {
+      pickerCardHidden = false;
+      pickerCard.setHidden_(false);
+    }
+    if (pieWinLevel !== WIN_LEVEL_PIE_INTERACTIVE) {
+      pieWinLevel = WIN_LEVEL_PIE_INTERACTIVE;
+      pieWin.setWindowLevel_(WIN_LEVEL_PIE_INTERACTIVE);
+    }
+    if (!pieTouchEnabled) {
+      pieTouchEnabled = true;
+      pieTouch.setUserInteractionEnabled_(true);
+    }
     renderPickerPage();
-    pieWin.setHidden_(false);
+    if (pieWinHidden) {
+      pieWinHidden = false;
+      pieWin.setHidden_(false);
+    }
     triggerImpactHaptic();
   }
 
@@ -1690,11 +1811,10 @@
       closePie();
       return;
     }
-    const cf = pickerCard.frame();
-    const lx = sx - cf[0];
-    const ly = sy - cf[1];
+    const lx = sx - pickerCardOriginX;
+    const ly = sy - pickerCardOriginY;
 
-    if (lx < 0 || ly < 0 || lx > cf[2] || ly > cf[3]) {
+    if (lx < 0 || ly < 0 || lx > pickerCardW || ly > pickerCardH) {
       closePie();
       return;
     }
@@ -1737,6 +1857,16 @@
           sessionOverrides[key] = slot.bundleId;
           delete appInfoCache[slot.bundleId];
           reloadConfigAndPalette();
+          if (piePages.root) {
+            try {
+              piePages.root.view.removeFromSuperview();
+            } catch (_) {}
+            delete piePages.root;
+            if (activePageKey === "root") {
+              activePageKey = null;
+              activePage = null;
+            }
+          }
           pickerTitleLabel.setText_("Assigned #" + (pickerTargetSlot + 1));
           triggerImpactHaptic();
           after(0.75, function () {
@@ -1747,7 +1877,6 @@
         } else {
           const target = slot.bundleId;
           closePie();
-          triggerImpactHaptic();
           launchTarget(target);
         }
         return;
@@ -1756,7 +1885,7 @@
   }
 
   // =========================================================================
-  // 6. Hybrid Gesture State Machine & Bootstrap
+  // 6. Zero-Latency Hybrid Gesture Engine & Staggered Bootstrap
   // =========================================================================
 
   function getTouchInStage(event) {
@@ -1772,15 +1901,42 @@
     }
   }
 
+  function executeInteractiveTap(pt) {
+    const dist = Math.hypot(pt[0] - pieCenterX, pt[1] - pieCenterY);
+    if (dist > pieOuterR + 28) {
+      closePie();
+      return;
+    }
+
+    const idx = sliceIndexForPoint(pt[0], pt[1]);
+    if (idx >= 0 && idx < currentItems.length) {
+      const target = currentItems[idx];
+      if (target && target.indexOf("sub:") === 0 && SUB_PIES[target]) {
+        openPie(target, pieCenterX, pieCenterY, true);
+        triggerSelectionHaptic();
+      } else {
+        closePie();
+        launchTarget(target);
+      }
+      return;
+    }
+
+    if (currentSubKey) {
+      openPie(null, pieCenterX, pieCenterY, true);
+      triggerSelectionHaptic();
+    } else {
+      closePie();
+    }
+  }
+
   function handleTouchBegan(tag, event) {
     if (!cachedCfg || !cachedCfg.enabled) return;
 
     if (tag === TAG_STRIP_TOUCH) {
-      ensurePieWindow();
-      const pt = getTouchInStage(event);
-      const isLeft = cachedCfg.edgeSide === "Left";
-      const sx = pt ? pt[0] : (isLeft ? 28 : currentScreenW - 28);
-      const sy = pt ? pt[1] : currentScreenH * (cachedCfg.yPct / 100.0);
+      justHandledPieTap = false;
+      // Zero getTouchInStage RPC on touch-down: use known trigger coordinates!
+      const sx = triggerCenterX;
+      const sy = triggerCenterY;
 
       touchStartX = sx;
       touchStartY = sy;
@@ -1793,9 +1949,8 @@
       cancelHoverTimer();
       const myToken = pressToken;
 
-      const anchorX = isLeft ? sx + 120 : sx - 120;
-      openPie(null, anchorX, sy, false);
-      triggerSelectionHaptic();
+      // Opens at pre-positioned defaultPieCenter -> 1 RPC!
+      openPie(null, null, null, false);
 
       after(LONG_PRESS_SEC, function () {
         try {
@@ -1807,21 +1962,25 @@
         }
       });
     } else if (tag === TAG_PIE_TOUCH) {
-      const pt = getTouchInStage(event);
-      if (!pt) return;
       if (mode === "interactive") {
+        const pt = getTouchInStage(event);
+        if (!pt) return;
         lastTouchX = pt[0];
         lastTouchY = pt[1];
-        const idx = sliceIndexForPoint(pt[0], pt[1]);
-        setActiveSlice(idx);
+        if (!cachedCfg.dragPreview) {
+          // Turbo instant tap: fire immediately on touch-down (0ms lift wait)!
+          justHandledPieTap = true;
+          executeInteractiveTap(pt);
+        } else {
+          justHandledPieTap = false;
+          setActiveSlice(sliceIndexForPoint(pt[0], pt[1]));
+        }
       }
     }
   }
 
   function handleTouchMoved(tag, event) {
     if (mode !== "drag" && mode !== "interactive") return;
-
-
     const pt = getTouchInStage(event);
     if (!pt) return;
     lastTouchX = pt[0];
@@ -1834,33 +1993,46 @@
       }
     }
 
-    const idx = sliceIndexForPoint(pt[0], pt[1]);
-    setActiveSlice(idx);
+    setActiveSlice(sliceIndexForPoint(pt[0], pt[1]));
   }
 
   function handleTouchEnded(tag, event) {
     pressToken += 1;
     cancelHoverTimer();
-    const pt = getTouchInStage(event);
+
+    if (tag === TAG_PIE_TOUCH && justHandledPieTap) {
+      justHandledPieTap = false;
+      return;
+    }
 
     if (mode === "picker") {
-      if (tag === TAG_PIE_TOUCH && pt) {
-        handlePickerTap(pt[0], pt[1]);
+      if (tag === TAG_PIE_TOUCH) {
+        const pt = getTouchInStage(event);
+        if (pt) handlePickerTap(pt[0], pt[1]);
       }
       return;
     }
 
     if (mode === "drag" && tag === TAG_STRIP_TOUCH) {
       const elapsed = Date.now() - touchDownTime;
+      const pt = getTouchInStage(event);
       const moved = pt ? Math.hypot(pt[0] - touchStartX, pt[1] - touchStartY) : 0;
 
-      // Tap-to-Open: quick tap pins root pie open in interactive mode at center X.
+      // Tap-to-Open: flip already-open pie to interactive in 2 RPCs (no jump!).
       if (!dragMovedPastLimit && moved < DRAG_MOVE_LIMIT && elapsed < TAP_MAX_MS && !currentSubKey) {
-        triggerSelectionHaptic();
-        openPie(null, currentScreenW / 2, touchStartY, true);
+        mode = "interactive";
+        if (pieWinLevel !== WIN_LEVEL_PIE_INTERACTIVE) {
+          pieWinLevel = WIN_LEVEL_PIE_INTERACTIVE;
+          pieWin.setWindowLevel_(WIN_LEVEL_PIE_INTERACTIVE);
+        }
+        if (!pieTouchEnabled) {
+          pieTouchEnabled = true;
+          pieTouch.setUserInteractionEnabled_(true);
+        }
         return;
       }
 
+      // Flick-Release launch.
       let idx = activeSliceIdx;
       if (pt) {
         const computed = sliceIndexForPoint(pt[0], pt[1]);
@@ -1869,9 +2041,9 @@
 
       if (idx >= 0 && idx < currentItems.length) {
         const target = currentItems[idx];
-        triggerImpactHaptic();
         if (target && target.indexOf("sub:") === 0 && SUB_PIES[target]) {
           openPie(target, pieCenterX, pieCenterY, true);
+          triggerSelectionHaptic();
         } else {
           closePie();
           launchTarget(target);
@@ -1884,35 +2056,9 @@
     }
 
     if (mode === "interactive" && tag === TAG_PIE_TOUCH) {
-      let idx = activeSliceIdx;
-      let dist = 0;
+      const pt = getTouchInStage(event);
       if (pt) {
-        dist = Math.hypot(pt[0] - pieCenterX, pt[1] - pieCenterY);
-        idx = sliceIndexForPoint(pt[0], pt[1]);
-      }
-
-      // Tap outside pie ring closes pie.
-      if (pt && dist > pieOuterR + 28) {
-        closePie();
-        return;
-      }
-
-      if (idx >= 0 && idx < currentItems.length) {
-        const target = currentItems[idx];
-        triggerImpactHaptic();
-        if (target && target.indexOf("sub:") === 0 && SUB_PIES[target]) {
-          openPie(target, pieCenterX, pieCenterY, true);
-        } else {
-          closePie();
-          launchTarget(target);
-        }
-        return;
-      }
-
-      // Center hub tap: back to parent if in sub-pie, else close.
-      if (currentSubKey) {
-        triggerSelectionHaptic();
-        openPie(null, pieCenterX, pieCenterY, true);
+        executeInteractiveTap(pt);
       } else {
         closePie();
       }
@@ -1921,10 +2067,38 @@
 
   function handleTouchCancelled() {
     pressToken += 1;
+    justHandledPieTap = false;
     cancelHoverTimer();
     if (mode === "drag") {
       closePie();
     }
+  }
+
+  function installMovedHook() {
+    if (movedHookInstalled) return;
+    movedHookInstalled = true;
+    hook("UIProgressView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
+      if (mode !== "drag" && mode !== "interactive") {
+        orig(touches, event);
+        return;
+      }
+      const now = Date.now();
+      if (now - lastMoveTime < MOVE_THROTTLE_MS) return;
+      lastMoveTime = now;
+      let tag = 0;
+      try {
+        tag = Number(self.tag());
+      } catch (_) {}
+      if (tag === TAG_STRIP_TOUCH || tag === TAG_PIE_TOUCH) {
+        try {
+          handleTouchMoved(tag, event);
+        } catch (e) {
+          safeLog("touchesMoved error:", e);
+        }
+        return;
+      }
+      orig(touches, event);
+    });
   }
 
   function installTouchHooks() {
@@ -1947,35 +2121,15 @@
       orig(touches, event);
     });
 
-    if (cachedCfg && cachedCfg.dragPreview && !movedHookInstalled) {
-      movedHookInstalled = true;
-      hook("UIProgressView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
-        if (mode !== "drag" && mode !== "interactive") {
-          orig(touches, event);
-          return;
-        }
-        const now = Date.now();
-        if (now - lastMoveTime < MOVE_THROTTLE_MS) {
-          return;
-        }
-        lastMoveTime = now;
-        let tag = 0;
-        try {
-          tag = Number(self.tag());
-        } catch (_) {}
-        if (tag === TAG_STRIP_TOUCH || tag === TAG_PIE_TOUCH) {
-          try {
-            handleTouchMoved(tag, event);
-          } catch (e) {
-            safeLog("touchesMoved error:", e);
-          }
-          return;
-        }
-        orig(touches, event);
-      });
+    if (cachedCfg && cachedCfg.dragPreview) {
+      installMovedHook();
     }
 
     hook("UIProgressView", "touchesEnded:withEvent:", function (self, orig, touches, event) {
+      if (mode === "idle" && !justHandledPieTap) {
+        orig(touches, event);
+        return;
+      }
       let tag = 0;
       try {
         tag = Number(self.tag());
@@ -1992,6 +2146,10 @@
     });
 
     hook("UIProgressView", "touchesCancelled:withEvent:", function (self, orig, touches, event) {
+      if (mode === "idle") {
+        orig(touches, event);
+        return;
+      }
       let tag = 0;
       try {
         tag = Number(self.tag());
@@ -2028,6 +2186,16 @@
         } catch (_) {}
       }
       layoutStripWindow(cachedCfg);
+      if (pieWin) {
+        const defC = computeDefaultPieCenter();
+        pieCenterX = defC[0];
+        pieCenterY = defC[1];
+        if (Math.abs(pieCenterX - pieContainerCenterX) > 1 || Math.abs(pieCenterY - pieContainerCenterY) > 1) {
+          pieContainerCenterX = pieCenterX;
+          pieContainerCenterY = pieCenterY;
+          pieContainer.setCenter_([pieCenterX, pieCenterY]);
+        }
+      }
       if (mode !== "idle" && !cachedCfg.enabled) {
         closePie();
       } else if (mode === "interactive" || mode === "picker") {
@@ -2038,14 +2206,40 @@
     }
   }
 
+  function prewarmStaggered() {
+    after(0.9, function () {
+      try {
+        if (!stripWin) refreshOverlay("delayed");
+        if (ensurePieWindow()) {
+          const rootPage = buildPiePage("root");
+          rootPage.view.setHidden_(false);
+          activePageKey = "root";
+          activePage = rootPage;
+          currentItems = rootPage.items;
+        }
+      } catch (_) {}
+    });
+
+    const subKeys = Object.keys(SUB_PIES);
+    for (let i = 0; i < subKeys.length; i++) {
+      (function (sk, delay) {
+        after(delay, function () {
+          try {
+            if (piePagesHost && !piePages[sk]) {
+              buildPiePage(sk);
+            }
+          } catch (_) {}
+        });
+      })(subKeys[i], 1.6 + i * 0.55);
+    }
+  }
+
   function bootstrap() {
     try {
       safeLog("JinPie v" + VERSION + " loading on", device.model, "iOS", device.system);
       reloadConfigAndPalette();
       cleanupExistingWindows();
-      safeLog("step: cleanup done");
       installTouchHooks();
-      safeLog("step: hooks ready");
       refreshOverlay("boot");
 
       onPrefs(function () {
@@ -2055,7 +2249,15 @@
             delete sessionOverrides[keys[i]];
           }
           reloadConfigAndPalette();
+          invalidatePiePages();
           refreshOverlay("prefs");
+          if (piePagesHost) {
+            const rp = buildPiePage("root");
+            rp.view.setHidden_(false);
+            activePageKey = "root";
+            activePage = rp;
+            currentItems = rp.items;
+          }
         } catch (e) {
           safeLog("onPrefs error:", e);
         }
@@ -2072,8 +2274,8 @@
         }
       });
 
-      // Ultra-lightweight orientation watchdog: 1 RPC every 30s, zero relayout unless rotated.
-      stopWatchdog = every(30, function () {
+      // Ultra-lightweight orientation watchdog: 1 RPC every 60s, zero relayout unless rotated.
+      stopWatchdog = every(60, function () {
         try {
           if (!stripWin) {
             refreshOverlay("watchdog");
@@ -2086,32 +2288,7 @@
         } catch (_) {}
       });
 
-      after(1.2, function () {
-        try {
-          refreshOverlay("delayed");
-          if (ensurePieWindow()) {
-            layoutPieStage(true);
-            const items = cachedCfg.slices.slice(0, MAX_SLICES);
-            lastRenderedKey = "root|" + items.join(",") + "|" + cachedCfg.accentName + "|" + pieOuterR;
-            populatePieSlices(items);
-            safeLog("step: pie pre-warmed");
-          }
-        } catch (_) {}
-      });
-
-      after(2.8, function () {
-        try {
-          const subKeys = Object.keys(SUB_PIES);
-          for (let i = 0; i < subKeys.length; i++) {
-            const list = SUB_PIES[subKeys[i]].items;
-            for (let j = 0; j < list.length; j++) {
-              resolveAppInfo(list[j]);
-            }
-          }
-          safeLog("step: sub-pie icons cached");
-        } catch (_) {}
-      });
-
+      prewarmStaggered();
       safeLog("JinPie v" + VERSION + " ready");
     } catch (e) {
       safeLog("bootstrap error:", e);
