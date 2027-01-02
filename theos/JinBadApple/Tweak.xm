@@ -7,7 +7,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
-#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <notify.h>
 
 @interface SBIconView : UIView
@@ -30,8 +30,9 @@
 @implementation JBActor
 @end
 
-@interface JinBadAppleController : NSObject <PHPickerViewControllerDelegate>
+@interface JinBadAppleController : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIView *stageView;
+@property (nonatomic, strong) UIWindow *pickerWindow;
 @property (nonatomic, strong) NSMutableArray<JBActor *> *actors;
 @property (nonatomic, strong) CADisplayLink *displayLink;
 @property (nonatomic, strong) AVAudioPlayer *audioPlayer;
@@ -356,18 +357,50 @@ static void JBCollectIconViews(UIView *root, NSMutableArray<UIView *> *out) {
     }];
 }
 
-- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:nil];
-    if (!results.count) return;
-    [results.firstObject.itemProvider loadFileRepresentationForTypeIdentifier:@"public.movie" completionHandler:^(NSURL *url, NSError *err) {
-        if (!url) return;
-        NSString *dest = @"/var/mobile/Media/JinBadApple/badapple.mov";
-        [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
-        [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dest] error:nil];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self startWithVideoURL:[NSURL fileURLWithPath:dest]];
-        });
-    }];
+- (void)presentDocumentPicker {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.pickerWindow) {
+            UIWindowScene *scene = nil;
+            for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+                if ([s isKindOfClass:[UIWindowScene class]] && s.activationState == UISceneActivationStateForegroundActive) {
+                    scene = (UIWindowScene *)s;
+                    break;
+                }
+            }
+            self.pickerWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                                      : [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+            self.pickerWindow.windowLevel = UIWindowLevelAlert + 50;
+            self.pickerWindow.rootViewController = [UIViewController new];
+        }
+        self.pickerWindow.hidden = NO;
+        [self.pickerWindow makeKeyAndVisible];
+        UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie, UTTypeMPEG4Movie, UTTypeQuickTimeMovie] asCopy:YES];
+        dp.delegate = self;
+        dp.allowsMultipleSelection = NO;
+        dp.modalPresentationStyle = UIModalPresentationFullScreen;
+        [self.pickerWindow.rootViewController presentViewController:dp animated:YES completion:nil];
+    });
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    self.pickerWindow.hidden = YES;
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    BOOL accessed = [url startAccessingSecurityScopedResource];
+    NSString *dir = @"/var/mobile/Media/JinBadApple";
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *ext = url.pathExtension.length ? url.pathExtension.lowercaseString : @"mp4";
+    NSString *dest = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"badapple.%@", ext]];
+    [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+    [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dest] error:nil];
+    if (accessed) [url stopAccessingSecurityScopedResource];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self startWithVideoURL:[NSURL fileURLWithPath:dest]];
+    });
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.pickerWindow.hidden = YES;
 }
 
 @end

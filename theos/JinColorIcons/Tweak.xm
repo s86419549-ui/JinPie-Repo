@@ -10,7 +10,6 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
-#import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface SBIconView : UIView
@@ -42,7 +41,7 @@
 @implementation JCTile
 @end
 
-@interface JinColorIconsController : NSObject <PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
+@interface JinColorIconsController : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIView *stageView;
 @property (nonatomic, strong) UIWindow *menuWindow;
 @property (nonatomic, strong) UIWindow *hudWindow;
@@ -188,16 +187,10 @@ static void JCExtractAvgRGB(UIView *iconView, uint8_t *outR, uint8_t *outG, uint
         UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"JinColorIcons"
                                                                        message:@"実アプリアイコン移動＆半透明重ね合わせフルカラー動画"
                                                                 preferredStyle:UIAlertControllerStyleActionSheet];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"写真ライブラリから動画を選択 (PHPicker)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            PHPickerConfiguration *c = [[PHPickerConfiguration alloc] init];
-            c.selectionLimit = 1;
-            c.filter = [PHPickerFilter videosFilter];
-            PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:c];
-            p.delegate = self;
-            [self.menuWindow.rootViewController presentViewController:p animated:YES completion:nil];
-        }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"「ファイル」アプリから .mp4 を選択" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie, UTTypeMPEG4Movie] asCopy:YES];
+            UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie, UTTypeMPEG4Movie, UTTypeQuickTimeMovie] asCopy:YES];
+            dp.allowsMultipleSelection = NO;
+            dp.modalPresentationStyle = UIModalPresentationFullScreen;
             dp.delegate = self;
             [self.menuWindow.rootViewController presentViewController:dp animated:YES completion:nil];
         }]];
@@ -474,22 +467,19 @@ static void JCExtractAvgRGB(UIView *iconView, uint8_t *outR, uint8_t *outG, uint
     } completion:^(BOOL finished) { restore(); }];
 }
 
-- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:^{ self.menuWindow.hidden = YES; }];
-    if (!results.count) return;
-    [results.firstObject.itemProvider loadFileRepresentationForTypeIdentifier:@"public.movie" completionHandler:^(NSURL *url, NSError *err) {
-        if (!url) return;
-        NSString *dest = @"/var/mobile/Media/JinColorIcons/picked.mov";
-        [[NSFileManager defaultManager] createDirectoryAtPath:@"/var/mobile/Media/JinColorIcons" withIntermediateDirectories:YES attributes:nil error:nil];
-        [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
-        [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dest] error:nil];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self startWithVideoURL:[NSURL fileURLWithPath:dest]]; });
-    }];
-}
-
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     self.menuWindow.hidden = YES;
-    if (urls.firstObject) [self startWithVideoURL:urls.firstObject];
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    BOOL accessed = [url startAccessingSecurityScopedResource];
+    NSString *dir = @"/var/mobile/Media/JinColorIcons";
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *ext = url.pathExtension.length ? url.pathExtension.lowercaseString : @"mp4";
+    NSString *dest = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"video.%@", ext]];
+    [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+    [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dest] error:nil];
+    if (accessed) [url stopAccessingSecurityScopedResource];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self startWithVideoURL:[NSURL fileURLWithPath:dest]]; });
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {

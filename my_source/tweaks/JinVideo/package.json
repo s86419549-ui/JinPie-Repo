@@ -1,10 +1,10 @@
 {
   "id": "com.jinvideo.motion",
   "name": "JinVideo",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "s86419549-ui",
   "section": "Customization",
-  "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot PHPickerViewController selection.",
+  "description": "Hardware-looping live videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with strict foreground-app/Control Center/App Switcher auto-pause, smart music coexistence, wallpaper dim scrim, and per-slot UIDocumentPickerViewController selection.",
   "prefs": [
     {
       "key": "enabled",
@@ -60,7 +60,7 @@
     },
     {
       "key": "homePick",
-      "title": "Pick Home Screen video (Photos)",
+      "title": "Pick Home Screen video (Files)",
       "kind": "switch",
       "default": false
     },
@@ -93,7 +93,7 @@
     },
     {
       "key": "lockPick",
-      "title": "Pick Lock Screen video (Photos)",
+      "title": "Pick Lock Screen video (Files)",
       "kind": "switch",
       "default": false
     },
@@ -138,7 +138,7 @@
     },
     {
       "key": "kbRomajiPick",
-      "title": "Pick 日本語ローマ字 video (Photos)",
+      "title": "Pick 日本語ローマ字 video (Files)",
       "kind": "switch",
       "default": false
     },
@@ -150,7 +150,7 @@
     },
     {
       "key": "kbEnglishPick",
-      "title": "Pick English(Japan) video (Photos)",
+      "title": "Pick English(Japan) video (Files)",
       "kind": "switch",
       "default": false
     },
@@ -162,7 +162,7 @@
     },
     {
       "key": "kbEmojiPick",
-      "title": "Pick 絵文字 video (Photos)",
+      "title": "Pick 絵文字 video (Files)",
       "kind": "switch",
       "default": false
     },
@@ -198,7 +198,7 @@
     },
     {
       "kind": "note",
-      "title": "Toggle any 'Pick ... video (Photos)' switch to open PHPickerViewController directly over JinSB Settings. Home video & audio automatically pause/mute whenever any app, App Switcher, Control Center, Notification Center, Siri, or screen-off is active."
+      "title": "Toggle any 'Pick ... video (Files)' switch to open UIDocumentPickerViewController directly over JinSB Settings. Home video & audio automatically pause/mute whenever any app, App Switcher, Control Center, Notification Center, Siri, or screen-off is active."
     }
   ]
 }

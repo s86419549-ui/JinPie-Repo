@@ -7,6 +7,6 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = JinBadApple
 JinBadApple_FILES = Tweak.xm
 JinBadApple_CFLAGS = -fobjc-arc -O2
-JinBadApple_FRAMEWORKS = UIKit Foundation CoreGraphics CoreMedia AVFoundation QuartzCore Photos PhotosUI
+JinBadApple_FRAMEWORKS = UIKit Foundation CoreGraphics CoreMedia AVFoundation QuartzCore UniformTypeIdentifiers
 
 include $(THEOS_MAKE_PATH)/tweak.mk

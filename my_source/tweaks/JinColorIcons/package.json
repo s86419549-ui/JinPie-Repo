@@ -1,10 +1,10 @@
 {
   "id": "com.jincoloricons.mosaic",
   "name": "JinColorIcons",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "s86419549-ui",
   "section": "Fun",
-  "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, PHPicker/Files support, BGM sync, and smooth return-to-grid.",
+  "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, UIDocumentPickerViewController/Files support, BGM sync, and smooth return-to-grid.",
   "prefs": [
     {
       "key": "enabled",
@@ -20,7 +20,7 @@
     },
     {
       "key": "pickVideo",
-      "title": "Pick video from Photos (PHPicker)",
+      "title": "Pick video from Files (DocumentPicker)",
       "kind": "switch",
       "default": false
     },
@@ -98,7 +98,7 @@
     },
     {
       "kind": "note",
-      "title": "Zero color overlays! Every pixel is rendered purely by moving real SBIconViews and blending two different app icons together. Pick a video via Photos or put video.mp4 in Files -> On My iPhone -> jinsb -> JinColorIcons/, then toggle Play."
+      "title": "Zero color overlays! Every pixel is rendered purely by moving real SBIconViews and blending two different app icons together. Pick a video via Files (UIDocumentPickerViewController) or put video.mp4 in Files -> On My iPhone -> jinsb -> JinColorIcons/, then toggle Play."
     }
   ]
 }

@@ -7,7 +7,7 @@
 //   - Clean AVAudioSession lifecycle: instant mute+volume=0 on pause, single-slot audio exclusivity,
 //     auto-mute when music/video apps play audio (isOtherAudioPlaying), and NotifyOthersOnDeactivation when idle.
 //   - Faster 0.25s responsive tick with dynamic bounds/rotation sync and subtle readability dim scrim on wallpapers.
-//   - Per-slot native PHPickerViewController (+ UIImagePickerController fallback) triggered from JinSB Settings,
+//   - Per-slot native UIDocumentPickerViewController (Files video picker) triggered from JinSB Settings,
 //     auto-pausing all audio while picking.
 
 (function () {
@@ -44,7 +44,7 @@
   }
 
   let avFrameworksLoaded = false;
-  let photosFrameworksLoaded = false;
+  let docPickerFrameworksLoaded = false;
   let cachedApp = null;
   let cachedFM = null;
   let cachedLockMgr = null;
@@ -104,21 +104,15 @@
     return ok;
   }
 
-  function ensurePhotosFrameworksLoaded() {
-    if (photosFrameworksLoaded && getCls("PHPickerViewController")) return true;
+  function ensureDocPickerFrameworksLoaded() {
+    if (docPickerFrameworksLoaded && getCls("UIDocumentPickerViewController")) return true;
     loadFrameworks([
-      "/System/Library/Frameworks/Photos.framework",
-      "/System/Library/Frameworks/PhotosUI.framework",
       "/System/Library/Frameworks/UniformTypeIdentifiers.framework"
     ]);
-    delete C.PHPhotoLibrary;
-    delete C.PHAsset;
-    delete C.PHAssetResource;
-    delete C.PHPickerConfiguration;
-    delete C.PHPickerFilter;
-    delete C.PHPickerViewController;
-    photosFrameworksLoaded = !!getCls("PHPickerViewController");
-    return photosFrameworksLoaded;
+    delete C.UTType;
+    delete C.UIDocumentPickerViewController;
+    docPickerFrameworksLoaded = !!getCls("UIDocumentPickerViewController");
+    return docPickerFrameworksLoaded;
   }
 
   function getApp() {
@@ -406,7 +400,7 @@
   }
 
   // =========================================================================
-  // 2. Native iOS PHPickerViewController (+ UIImagePickerController Fallback)
+  // 2. Native iOS UIDocumentPickerViewController (Files Video Selector)
   // =========================================================================
 
   let pickerWin = null;
@@ -414,7 +408,7 @@
   let pickerDelegateCls = null;
   let pickerActiveStem = null;
   let pickerOpen = false;
-  let activePickerBlocks = [];
+  let pickerHostVC = null;
 
   function installPickedVideoFile(srcPath, stem) {
     if (!srcPath || !stem) return false;
@@ -427,7 +421,7 @@
     } catch (_) {}
 
     const m = String(srcPath).match(VIDEO_EXT_RE);
-    const ext = m ? ("." + m[1].toLowerCase()) : ".mov";
+    const ext = m ? ("." + m[1].toLowerCase()) : ".mp4";
     const destPath = dir + "/" + stem + ext;
 
     const oldExts = [".mp4", ".mov", ".m4v", ".qt", ".MP4", ".MOV", ".M4V"];
@@ -438,179 +432,119 @@
       } catch (_) {}
     }
 
+    let ok = false;
     try {
-      const ok = !!fm.copyItemAtPath_toPath_error_(srcPath, destPath, null);
-      if (ok) {
-        safeLog("PhotosPicker saved:", stem, "->", destPath);
-        cachedDirEntries = null;
-        loggedMissingMap = {};
-        if (stem === "home") destroySlotPlayer(homeSlot);
-        else if (stem === "lock") destroySlotPlayer(lockSlot);
-        else if (stem === "romaji") destroySlotPlayer(kbSlots.Romaji);
-        else if (stem === "english") destroySlotPlayer(kbSlots["English(Japan)"]);
-        else if (stem === "emoji") destroySlotPlayer(kbSlots.Emoji);
-        after(0.15, tick);
-        return true;
-      }
-      safeLog("PhotosPicker copy failed:", srcPath, "->", destPath);
+      ok = !!fm.copyItemAtPath_toPath_error_(srcPath, destPath, null);
     } catch (e) {
-      safeLog("PhotosPicker copy error:", e);
+      safeLog("DocumentPicker copyItemAtPath error:", e);
+    }
+    if (!ok) {
+      try {
+        const NSData = getCls("NSData");
+        const data = NSData ? NSData.dataWithContentsOfFile_(srcPath) : null;
+        if (data && data.writeToFile_atomically_) {
+          ok = !!data.writeToFile_atomically_(destPath, true);
+        }
+      } catch (e) {
+        safeLog("DocumentPicker NSData fallback copy error:", e);
+      }
+    }
+    if (ok) {
+      safeLog("DocumentPicker saved:", stem, "->", destPath);
+      cachedDirEntries = null;
+      loggedMissingMap = {};
+      if (stem === "home") destroySlotPlayer(homeSlot);
+      else if (stem === "lock") destroySlotPlayer(lockSlot);
+      else if (stem === "romaji") destroySlotPlayer(kbSlots.Romaji);
+      else if (stem === "english") destroySlotPlayer(kbSlots["English(Japan)"]);
+      else if (stem === "emoji") destroySlotPlayer(kbSlots.Emoji);
+      after(0.15, tick);
+      return true;
+    }
+    safeLog("DocumentPicker copy failed:", srcPath, "->", destPath);
+    return false;
+  }
+
+  function handlePickedDocURL(url, stem) {
+    if (!url || !stem) return false;
+    let accessed = false;
+    try {
+      if (url.startAccessingSecurityScopedResource) {
+        accessed = !!url.startAccessingSecurityScopedResource();
+      }
+      const p = url.path ? String(url.path()) : "";
+      if (p && p.indexOf("/") === 0) {
+        return installPickedVideoFile(p, stem);
+      }
+    } catch (e) {
+      safeLog("DocumentPicker URL access error:", e);
+    } finally {
+      if (accessed) {
+        try { url.stopAccessingSecurityScopedResource(); } catch (_) {}
+      }
     }
     return false;
   }
 
   function closePickerWindow() {
     pickerOpen = false;
-    after(0.12, function () {
+    try {
+      if (pickerHostVC && pickerHostVC.dismissViewControllerAnimated_completion_) {
+        pickerHostVC.dismissViewControllerAnimated_completion_(true, null);
+      }
+    } catch (_) {}
+    after(0.28, function () {
       try {
         if (pickerWin) {
           pickerWin.setHidden_(true);
           pickerWin.setUserInteractionEnabled_(false);
           try { pickerWin.setRootViewController_(null); } catch (_) {}
         }
+        pickerHostVC = null;
       } catch (_) {}
     });
   }
 
-  function tryCopyViaPHAsset(res, stem) {
-    try {
-      const assetId = res && res.assetIdentifier ? res.assetIdentifier() : null;
-      if (!assetId) return false;
-      const PHAsset = getCls("PHAsset");
-      const PHAssetResource = getCls("PHAssetResource");
-      const NSArray = getCls("NSArray");
-      if (!PHAsset || !PHAssetResource || !NSArray) return false;
-
-      const ids = NSArray.arrayWithObject_(assetId);
-      const fetch = PHAsset.fetchAssetsWithLocalIdentifiers_options_(ids, null);
-      const asset = fetch ? fetch.firstObject() : null;
-      if (!asset) return false;
-
-      const resources = PHAssetResource.assetResourcesForAsset_(asset);
-      if (!resources) return false;
-      const count = Number(resources.count ? resources.count() : (resources.length || 0));
-      for (let i = 0; i < count; i++) {
-        const r = resources.objectAtIndex_ ? resources.objectAtIndex_(i) : resources[i];
-        if (!r) continue;
-        let url = null;
-        try { url = r.valueForKey_("privateFileURL"); } catch (_) {}
-        if (!url) {
-          try { url = r.valueForKey_("fileURL"); } catch (_) {}
-        }
-        const p = url && url.path ? String(url.path()) : "";
-        if (p && p.indexOf("/") === 0) {
-          const fm = getFM();
-          if (fm && fm.fileExistsAtPath_(p)) {
-            if (installPickedVideoFile(p, stem)) return true;
-          }
-        }
-      }
-    } catch (e) {
-      safeLog("PHAsset lookup fallback:", e);
-    }
-    return false;
-  }
-
-  function tryCopyViaItemProvider(res, stem) {
-    try {
-      const provider = res && res.itemProvider ? res.itemProvider() : null;
-      if (!provider) return false;
-      const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
-      if (!tools || typeof tools.block !== "function") return false;
-
-      let typeId = "public.movie";
-      try {
-        const types = provider.registeredTypeIdentifiers ? provider.registeredTypeIdentifiers() : null;
-        if (types) {
-          const n = Number(types.count ? types.count() : (types.length || 0));
-          for (let i = 0; i < n; i++) {
-            const t = String(types.objectAtIndex_ ? types.objectAtIndex_(i) : types[i]);
-            if (t.indexOf("movie") !== -1 || t.indexOf("mpeg-4") !== -1 || t.indexOf("video") !== -1) {
-              typeId = t;
-              break;
-            }
-          }
-        }
-      } catch (_) {}
-
-      const blk = tools.block(function (fileUrl, err) {
-        try {
-          if (fileUrl && fileUrl.path) {
-            const p = String(fileUrl.path());
-            if (p && p.indexOf("/") === 0) {
-              installPickedVideoFile(p, stem);
-              return;
-            }
-          }
-          if (err) safeLog("PHPicker itemProvider error:", err);
-        } catch (e) {
-          safeLog("PHPicker completion error:", e);
-        }
-      }, "@@");
-
-      activePickerBlocks.push(blk);
-      if (activePickerBlocks.length > 8) activePickerBlocks.shift();
-
-      const PointerCtor = typeof Pointer === "function" ? Pointer : null;
-      const arg = PointerCtor ? new PointerCtor(blk.p) : blk.b;
-      provider.loadFileRepresentationForTypeIdentifier_completionHandler_(typeId, arg);
-      return true;
-    } catch (e) {
-      safeLog("PHPicker itemProvider launch error:", e);
-      return false;
-    }
-  }
-
-  function handlePHPickerDidFinish(self, orig, picker, results) {
+  function handleDocPickerDidPickURLs(self, orig, controller, urls) {
     const stem = pickerActiveStem;
     pickerActiveStem = null;
-    closePickerWindow();
-
     try {
-      const count = results ? Number(results.count ? results.count() : (results.length || 0)) : 0;
-      if (!stem || count <= 0) {
-        safeLog("PHPicker cancelled");
-        return;
+      const count = urls ? Number(urls.count ? urls.count() : (urls.length || 0)) : 0;
+      if (stem && count > 0) {
+        const u = urls.objectAtIndex_ ? urls.objectAtIndex_(0) : urls[0];
+        handlePickedDocURL(u, stem);
       }
-      const res = results.objectAtIndex_ ? results.objectAtIndex_(0) : results[0];
-      if (!res) return;
-
-      if (tryCopyViaPHAsset(res, stem)) return;
-      if (tryCopyViaItemProvider(res, stem)) return;
-      safeLog("PHPicker could not extract video URL for", stem);
     } catch (e) {
-      safeLog("PHPicker finish error:", e);
+      safeLog("DocumentPicker finish error:", e);
     }
+    closePickerWindow();
   }
 
-  function handleUIImagePickerDidFinish(self, orig, picker, info) {
+  function handleDocPickerDidPickSingleURL(self, orig, controller, url) {
     const stem = pickerActiveStem;
     pickerActiveStem = null;
-    closePickerWindow();
     try {
-      if (!stem || !info) return;
-      const url = info.objectForKey_("UIImagePickerControllerMediaURL");
-      const p = url && url.path ? String(url.path()) : "";
-      if (p && p.indexOf("/") === 0) installPickedVideoFile(p, stem);
+      if (stem && url) handlePickedDocURL(url, stem);
     } catch (e) {
-      safeLog("UIImagePicker finish error:", e);
+      safeLog("DocumentPicker single finish error:", e);
     }
+    closePickerWindow();
   }
 
-  function handleUIImagePickerDidCancel(self, orig, picker) {
+  function handleDocPickerDidCancel(self, orig, controller) {
     pickerActiveStem = null;
     closePickerWindow();
-    safeLog("UIImagePicker cancelled");
+    safeLog("DocumentPicker cancelled");
   }
 
   function ensurePickerDelegate() {
     if (pickerDelegate) return pickerDelegate;
     if (typeof newClass !== "function") return null;
     if (!pickerDelegateCls) {
-      pickerDelegateCls = newClass("JinVideoPhotosPickerDelegate", "NSObject", {
-        "picker:didFinishPicking:": ["v@:@@", handlePHPickerDidFinish],
-        "imagePickerController:didFinishPickingMediaWithInfo:": ["v@:@@", handleUIImagePickerDidFinish],
-        "imagePickerControllerDidCancel:": ["v@:@", handleUIImagePickerDidCancel]
+      pickerDelegateCls = newClass("JinVideoDocPickerDelegate", "NSObject", {
+        "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", handleDocPickerDidPickURLs],
+        "documentPicker:didPickDocumentAtURL:": ["v@:@@", handleDocPickerDidPickSingleURL],
+        "documentPickerWasCancelled:": ["v@:@", handleDocPickerDidCancel]
       });
     }
     if (pickerDelegateCls) {
@@ -619,18 +553,70 @@
     return pickerDelegate;
   }
 
-  function openPhotosPickerForStem(stem, label) {
+  function createVideoDocumentPicker(delegate) {
+    const UIDocumentPickerViewController = getCls("UIDocumentPickerViewController");
+    const NSMutableArray = getCls("NSMutableArray");
+    const UTType = getCls("UTType");
+    if (!UIDocumentPickerViewController || !NSMutableArray) return null;
+
+    const utiIds = ["public.movie", "public.mpeg-4", "com.apple.quicktime-movie", "public.video", "public.audiovisual-content"];
+    let dp = null;
+
+    if (UTType && UTType.typeWithIdentifier_) {
+      try {
+        const types = NSMutableArray.array();
+        for (let i = 0; i < utiIds.length; i++) {
+          const t = UTType.typeWithIdentifier_(utiIds[i]);
+          if (t) types.addObject_(t);
+        }
+        if (Number(types.count ? types.count() : 0) > 0) {
+          try {
+            dp = UIDocumentPickerViewController.alloc().initForOpeningContentTypes_asCopy_(types, true);
+          } catch (_) {}
+          if (!dp) {
+            try {
+              dp = UIDocumentPickerViewController.alloc().initForOpeningContentTypes_(types);
+            } catch (_) {}
+          }
+        }
+      } catch (e) {
+        safeLog("UTType docPicker init fallback:", e);
+      }
+    }
+
+    if (!dp) {
+      try {
+        const strs = NSMutableArray.array();
+        for (let i = 0; i < utiIds.length; i++) strs.addObject_(utiIds[i]);
+        dp = UIDocumentPickerViewController.alloc().initWithDocumentTypes_inMode_(strs, 0);
+      } catch (e) {
+        safeLog("legacy docPicker init error:", e);
+      }
+    }
+
+    if (dp) {
+      try { dp.setDelegate_(delegate); } catch (_) {}
+      try { if (dp.setAllowsMultipleSelection_) dp.setAllowsMultipleSelection_(false); } catch (_) {}
+      try { if (dp.setModalPresentationStyle_) dp.setModalPresentationStyle_(0); } catch (_) {}
+    }
+    return dp;
+  }
+
+  function openDocumentPickerForStem(stem, label) {
     if (pickerOpen) return;
     pauseAll();
     const delegate = ensurePickerDelegate();
     if (!delegate) {
-      safeLog("PhotosPicker: delegate creation unavailable");
+      safeLog("DocumentPicker: delegate creation unavailable");
       return;
     }
 
     try {
+      if (!ensureDocPickerFrameworksLoaded()) return;
       const UIWindow = getCls("UIWindow");
-      if (!UIWindow) return;
+      const UIViewController = getCls("UIViewController");
+      const UIColor = getCls("UIColor");
+      if (!UIWindow || !UIViewController) return;
 
       const scene = currentScene || findActiveScene();
       const b = getScreenBounds(scene);
@@ -640,79 +626,42 @@
           : UIWindow.alloc().initWithFrame_(b);
         pickerWin.setTag_(TAG_PICKER_WIN);
         pickerWin.setWindowLevel_(WIN_LEVEL_PICKER);
-        pickerWin.setBackgroundColor_(getCls("UIColor").clearColor());
+        pickerWin.setBackgroundColor_(UIColor.clearColor());
         whenGone(pickerWin, "setHidden:", 1);
       }
       pickerWin.setFrame_(b);
 
-      let pickerVC = null;
-      let kindUsed = "PHPickerViewController";
-
-      if (ensurePhotosFrameworksLoaded()) {
-        try {
-          const PHPickerConfiguration = getCls("PHPickerConfiguration");
-          const PHPickerFilter = getCls("PHPickerFilter");
-          const PHPickerViewController = getCls("PHPickerViewController");
-          const PHPhotoLibrary = getCls("PHPhotoLibrary");
-          if (PHPickerConfiguration && PHPickerViewController) {
-            let pcfg = null;
-            try {
-              if (PHPhotoLibrary && PHPhotoLibrary.sharedPhotoLibrary) {
-                pcfg = PHPickerConfiguration.alloc().initWithPhotoLibrary_(PHPhotoLibrary.sharedPhotoLibrary());
-              }
-            } catch (_) {}
-            if (!pcfg) pcfg = PHPickerConfiguration.alloc().init();
-            if (pcfg) {
-              try { pcfg.setSelectionLimit_(1); } catch (_) {}
-              try {
-                if (PHPickerFilter && PHPickerFilter.videosFilter) {
-                  pcfg.setFilter_(PHPickerFilter.videosFilter());
-                }
-              } catch (_) {}
-              try {
-                if (pcfg.setPreferredAssetRepresentationMode_) {
-                  pcfg.setPreferredAssetRepresentationMode_(1);
-                }
-              } catch (_) {}
-              const php = PHPickerViewController.alloc().initWithConfiguration_(pcfg);
-              if (php) {
-                php.setDelegate_(delegate);
-                pickerVC = php;
-              }
-            }
-          }
-        } catch (e) {
-          safeLog("PHPicker init fallback to UIImagePicker:", e);
-        }
-      }
-
-      if (!pickerVC) {
-        const UIImagePickerController = getCls("UIImagePickerController");
-        const NSArray = getCls("NSArray");
-        if (UIImagePickerController && NSArray) {
-          const ip = UIImagePickerController.alloc().init();
-          ip.setSourceType_(0);
-          ip.setMediaTypes_(NSArray.arrayWithObject_("public.movie"));
-          ip.setDelegate_(delegate);
-          pickerVC = ip;
-          kindUsed = "UIImagePickerController";
-        }
-      }
-
-      if (!pickerVC) {
-        safeLog("PhotosPicker: no picker controller available");
+      const dp = createVideoDocumentPicker(delegate);
+      if (!dp) {
+        safeLog("DocumentPicker: controller creation failed");
         return;
       }
 
+      pickerHostVC = UIViewController.alloc().init();
+      try { pickerHostVC.view().setBackgroundColor_(UIColor.clearColor()); } catch (_) {}
+
       pickerActiveStem = stem;
       pickerOpen = true;
-      pickerWin.setRootViewController_(pickerVC);
+      pickerWin.setRootViewController_(pickerHostVC);
       pickerWin.setUserInteractionEnabled_(true);
       pickerWin.setHidden_(false);
       try { pickerWin.makeKeyAndVisible(); } catch (_) {}
-      safeLog("opened", kindUsed, "for:", label, "(" + stem + ")");
+
+      after(0.05, function () {
+        try {
+          if (pickerHostVC && pickerOpen) {
+            pickerHostVC.presentViewController_animated_completion_(dp, true, null);
+            safeLog("presented UIDocumentPickerViewController for:", label, "(" + stem + ")");
+          }
+        } catch (e) {
+          safeLog("DocumentPicker present error:", e);
+          pickerActiveStem = null;
+          closePickerWindow();
+        }
+      });
     } catch (e) {
-      safeLog("PhotosPicker open error:", e);
+      safeLog("DocumentPicker open error:", e);
+      pickerActiveStem = null;
       closePickerWindow();
     }
   }
@@ -1775,7 +1724,7 @@
       const cur = parseBool(getPref(item.key, false), false);
       if (cur !== lastPickSwitchStates[item.key]) {
         lastPickSwitchStates[item.key] = cur;
-        openPhotosPickerForStem(item.stem, item.label);
+        openDocumentPickerForStem(item.stem, item.label);
         return;
       }
     }

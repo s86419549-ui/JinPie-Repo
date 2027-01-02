@@ -30,7 +30,7 @@
   let cachedFM = null;
   let cachedDir = null;
   let avLoaded = false;
-  let photosLoaded = false;
+  let docPickerLoaded = false;
 
   function safeLog() {
     try {
@@ -71,21 +71,15 @@
     return avLoaded;
   }
 
-  function ensurePhotosLoaded() {
-    if (photosLoaded && getCls("PHPickerViewController")) return true;
+  function ensureDocPickerLoaded() {
+    if (docPickerLoaded && getCls("UIDocumentPickerViewController")) return true;
     loadFrameworks([
-      "/System/Library/Frameworks/Photos.framework",
-      "/System/Library/Frameworks/PhotosUI.framework",
       "/System/Library/Frameworks/UniformTypeIdentifiers.framework"
     ]);
-    delete C.PHPhotoLibrary;
-    delete C.PHAsset;
-    delete C.PHAssetResource;
-    delete C.PHPickerConfiguration;
-    delete C.PHPickerFilter;
-    delete C.PHPickerViewController;
-    photosLoaded = !!getCls("PHPickerViewController");
-    return photosLoaded;
+    delete C.UTType;
+    delete C.UIDocumentPickerViewController;
+    docPickerLoaded = !!getCls("UIDocumentPickerViewController");
+    return docPickerLoaded;
   }
 
   function getApp() {
@@ -272,7 +266,7 @@
   }
 
   // =========================================================================
-  // 2. Native PHPickerViewController & Progress HUD
+  // 2. Native UIDocumentPickerViewController & Progress HUD
   // =========================================================================
 
   let pickerWin = null;
@@ -349,89 +343,167 @@
     try { if (hudWin) hudWin.setHidden_(true); } catch (_) {}
   }
 
+  let pickerHostVC = null;
+
   function savePickedVideo(srcPath) {
     const fm = getFM();
     const dir = discoverDir();
-    if (!fm || !srcPath) return false;
+    if (!fm || !srcPath || !dir) return false;
+    try { fm.createDirectoryAtPath_withIntermediateDirectories_attributes_error_(dir, true, null, null); } catch (_) {}
     const m = String(srcPath).match(VIDEO_EXT_RE);
-    const ext = m ? ("." + m[1].toLowerCase()) : ".mov";
+    const ext = m ? ("." + m[1].toLowerCase()) : ".mp4";
     const dest = dir + "/video" + ext;
-    const olds = [".mp4", ".mov", ".m4v", ".qt", ".MP4", ".MOV"];
+    const olds = [".mp4", ".mov", ".m4v", ".qt", ".MP4", ".MOV", ".M4V"];
     for (let i = 0; i < olds.length; i++) {
       const op = dir + "/video" + olds[i];
       try { if (fm.fileExistsAtPath_(op)) fm.removeItemAtPath_error_(op, null); } catch (_) {}
     }
+    let ok = false;
     try {
-      const ok = !!fm.copyItemAtPath_toPath_error_(srcPath, dest, null);
-      if (ok) {
-        clearAllCaches();
-        safeLog("picked video saved:", dest);
+      ok = !!fm.copyItemAtPath_toPath_error_(srcPath, dest, null);
+    } catch (e) {
+      safeLog("copyItemAtPath error:", e);
+    }
+    if (!ok) {
+      try {
+        const NSData = getCls("NSData");
+        const data = NSData ? NSData.dataWithContentsOfFile_(srcPath) : null;
+        if (data && data.writeToFile_atomically_) {
+          ok = !!data.writeToFile_atomically_(dest, true);
+        }
+      } catch (e) {
+        safeLog("NSData fallback copy error:", e);
       }
-      return ok;
-    } catch (_) { return false; }
+    }
+    if (ok) {
+      clearAllCaches();
+      safeLog("picked video saved:", dest);
+      try {
+        showHud("JinColorIcons: 動画を設定しました (video" + ext + ")");
+        after(2.2, hideHud);
+      } catch (_) {}
+    }
+    return ok;
+  }
+
+  function handlePickedDocURL(url) {
+    if (!url) return false;
+    let accessed = false;
+    try {
+      if (url.startAccessingSecurityScopedResource) {
+        accessed = !!url.startAccessingSecurityScopedResource();
+      }
+      const p = url.path ? String(url.path()) : "";
+      if (p && p.indexOf("/") === 0) {
+        return savePickedVideo(p);
+      }
+    } catch (e) {
+      safeLog("handlePickedDocURL error:", e);
+    } finally {
+      if (accessed) {
+        try { url.stopAccessingSecurityScopedResource(); } catch (_) {}
+      }
+    }
+    return false;
   }
 
   function closePicker() {
     pickerOpen = false;
-    after(0.12, function () {
+    try {
+      if (pickerHostVC && pickerHostVC.dismissViewControllerAnimated_completion_) {
+        pickerHostVC.dismissViewControllerAnimated_completion_(true, null);
+      }
+    } catch (_) {}
+    after(0.28, function () {
       try {
         if (pickerWin) {
           pickerWin.setHidden_(true);
           pickerWin.setUserInteractionEnabled_(false);
           try { pickerWin.setRootViewController_(null); } catch (_) {}
         }
+        pickerHostVC = null;
       } catch (_) {}
     });
   }
 
-  function openPhotosPicker() {
+  function createVideoDocumentPicker(delegate) {
+    const UIDocumentPickerViewController = getCls("UIDocumentPickerViewController");
+    const NSMutableArray = getCls("NSMutableArray");
+    const UTType = getCls("UTType");
+    if (!UIDocumentPickerViewController || !NSMutableArray) return null;
+
+    const utiIds = ["public.movie", "public.mpeg-4", "com.apple.quicktime-movie", "public.video", "public.audiovisual-content"];
+    let dp = null;
+
+    if (UTType && UTType.typeWithIdentifier_) {
+      try {
+        const types = NSMutableArray.array();
+        for (let i = 0; i < utiIds.length; i++) {
+          const t = UTType.typeWithIdentifier_(utiIds[i]);
+          if (t) types.addObject_(t);
+        }
+        if (Number(types.count ? types.count() : 0) > 0) {
+          try {
+            dp = UIDocumentPickerViewController.alloc().initForOpeningContentTypes_asCopy_(types, true);
+          } catch (_) {}
+          if (!dp) {
+            try {
+              dp = UIDocumentPickerViewController.alloc().initForOpeningContentTypes_(types);
+            } catch (_) {}
+          }
+        }
+      } catch (e) {
+        safeLog("UTType docPicker init fallback:", e);
+      }
+    }
+
+    if (!dp) {
+      try {
+        const strs = NSMutableArray.array();
+        for (let i = 0; i < utiIds.length; i++) strs.addObject_(utiIds[i]);
+        dp = UIDocumentPickerViewController.alloc().initWithDocumentTypes_inMode_(strs, 0);
+      } catch (e) {
+        safeLog("legacy docPicker init error:", e);
+      }
+    }
+
+    if (dp) {
+      try { dp.setDelegate_(delegate); } catch (_) {}
+      try { if (dp.setAllowsMultipleSelection_) dp.setAllowsMultipleSelection_(false); } catch (_) {}
+      try { if (dp.setModalPresentationStyle_) dp.setModalPresentationStyle_(0); } catch (_) {}
+    }
+    return dp;
+  }
+
+  function openDocumentPicker() {
     if (pickerOpen) return;
     stopShow(false);
     if (typeof newClass !== "function") return;
     if (!pickerDelegateCls) {
-      pickerDelegateCls = newClass("JinColorIconsPickerDelegate", "NSObject", {
-        "picker:didFinishPicking:": ["v@:@@", function (self, orig, picker, results) {
-          closePicker();
+      pickerDelegateCls = newClass("JinColorIconsDocPickerDelegate", "NSObject", {
+        "documentPicker:didPickDocumentsAtURLs:": ["v@:@@", function (self, orig, controller, urls) {
           try {
-            const count = results ? Number(results.count ? results.count() : (results.length || 0)) : 0;
-            if (count <= 0) return;
-            const res = results.objectAtIndex_ ? results.objectAtIndex_(0) : results[0];
-            try {
-              const aid = res && res.assetIdentifier ? res.assetIdentifier() : null;
-              if (aid) {
-                const PHAsset = getCls("PHAsset");
-                const PHAssetResource = getCls("PHAssetResource");
-                const NSArray = getCls("NSArray");
-                if (PHAsset && PHAssetResource && NSArray) {
-                  const f = PHAsset.fetchAssetsWithLocalIdentifiers_options_(NSArray.arrayWithObject_(aid), null);
-                  const asset = f ? f.firstObject() : null;
-                  const rlist = asset ? PHAssetResource.assetResourcesForAsset_(asset) : null;
-                  const rn = rlist ? Number(rlist.count ? rlist.count() : (rlist.length || 0)) : 0;
-                  for (let i = 0; i < rn; i++) {
-                    const r = rlist.objectAtIndex_ ? rlist.objectAtIndex_(i) : rlist[i];
-                    let u = null;
-                    try { u = r.valueForKey_("privateFileURL"); } catch (_) {}
-                    if (!u) { try { u = r.valueForKey_("fileURL"); } catch (_) {} }
-                    const p = u && u.path ? String(u.path()) : "";
-                    if (p && getFM().fileExistsAtPath_(p) && savePickedVideo(p)) return;
-                  }
-                }
-              }
-            } catch (_) {}
-            try {
-              const prov = res && res.itemProvider ? res.itemProvider() : null;
-              const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
-              if (prov && tools && typeof tools.block === "function") {
-                const blk = tools.block(function (u) {
-                  try { if (u && u.path) savePickedVideo(String(u.path())); } catch (_) {}
-                }, "@@");
-                activeBlocks.push(blk);
-                if (activeBlocks.length > 4) activeBlocks.shift();
-                const PointerCtor = typeof Pointer === "function" ? Pointer : null;
-                prov.loadFileRepresentationForTypeIdentifier_completionHandler_("public.movie", PointerCtor ? new PointerCtor(blk.p) : blk.b);
-              }
-            } catch (_) {}
-          } catch (_) {}
+            const count = urls ? Number(urls.count ? urls.count() : (urls.length || 0)) : 0;
+            if (count > 0) {
+              const u = urls.objectAtIndex_ ? urls.objectAtIndex_(0) : urls[0];
+              handlePickedDocURL(u);
+            }
+          } catch (e) {
+            safeLog("docPicker finish error:", e);
+          }
+          closePicker();
+        }],
+        "documentPicker:didPickDocumentAtURL:": ["v@:@@", function (self, orig, controller, url) {
+          try {
+            handlePickedDocURL(url);
+          } catch (e) {
+            safeLog("docPicker single finish error:", e);
+          }
+          closePicker();
+        }],
+        "documentPickerWasCancelled:": ["v@:@", function (self, orig, controller) {
+          safeLog("docPicker cancelled");
+          closePicker();
         }]
       });
     }
@@ -439,44 +511,51 @@
     if (!pickerDelegate) return;
 
     try {
+      if (!ensureDocPickerLoaded()) return;
       const UIWindow = getCls("UIWindow");
+      const UIViewController = getCls("UIViewController");
+      const UIColor = getCls("UIColor");
+      if (!UIWindow || !UIViewController) return;
+
       const scene = findActiveScene();
       const b = getScreenBounds(scene);
       if (!pickerWin) {
         pickerWin = scene ? UIWindow.alloc().initWithWindowScene_(scene) : UIWindow.alloc().initWithFrame_(b);
         pickerWin.setTag_(TAG_PICKER_WIN);
         pickerWin.setWindowLevel_(WIN_LEVEL_PICKER);
-        pickerWin.setBackgroundColor_(getCls("UIColor").clearColor());
+        pickerWin.setBackgroundColor_(UIColor.clearColor());
         whenGone(pickerWin, "setHidden:", 1);
       }
       pickerWin.setFrame_(b);
-      if (!ensurePhotosLoaded()) return;
 
-      const PHPickerConfiguration = getCls("PHPickerConfiguration");
-      const PHPickerFilter = getCls("PHPickerFilter");
-      const PHPickerViewController = getCls("PHPickerViewController");
-      const PHPhotoLibrary = getCls("PHPhotoLibrary");
-      let pcfg = null;
-      try {
-        if (PHPhotoLibrary && PHPhotoLibrary.sharedPhotoLibrary) {
-          pcfg = PHPickerConfiguration.alloc().initWithPhotoLibrary_(PHPhotoLibrary.sharedPhotoLibrary());
-        }
-      } catch (_) {}
-      if (!pcfg) pcfg = PHPickerConfiguration.alloc().init();
-      try { pcfg.setSelectionLimit_(1); } catch (_) {}
-      try { if (PHPickerFilter && PHPickerFilter.videosFilter) pcfg.setFilter_(PHPickerFilter.videosFilter()); } catch (_) {}
-      try { if (pcfg.setPreferredAssetRepresentationMode_) pcfg.setPreferredAssetRepresentationMode_(1); } catch (_) {}
+      const dp = createVideoDocumentPicker(pickerDelegate);
+      if (!dp) {
+        safeLog("UIDocumentPickerViewController creation failed");
+        return;
+      }
 
-      const php = PHPickerViewController.alloc().initWithConfiguration_(pcfg);
-      php.setDelegate_(pickerDelegate);
+      pickerHostVC = UIViewController.alloc().init();
+      try { pickerHostVC.view().setBackgroundColor_(UIColor.clearColor()); } catch (_) {}
+
       pickerOpen = true;
-      pickerWin.setRootViewController_(php);
+      pickerWin.setRootViewController_(pickerHostVC);
       pickerWin.setUserInteractionEnabled_(true);
       pickerWin.setHidden_(false);
       try { pickerWin.makeKeyAndVisible(); } catch (_) {}
-      safeLog("opened PHPickerViewController");
+
+      after(0.05, function () {
+        try {
+          if (pickerHostVC && pickerOpen) {
+            pickerHostVC.presentViewController_animated_completion_(dp, true, null);
+            safeLog("presented UIDocumentPickerViewController");
+          }
+        } catch (e) {
+          safeLog("docPicker present error:", e);
+          closePicker();
+        }
+      });
     } catch (e) {
-      safeLog("picker open error:", e);
+      safeLog("docPicker open error:", e);
       closePicker();
     }
   }
@@ -1211,7 +1290,7 @@
           }
           if (cfg.pickVideo !== lastPickToggle) {
             lastPickToggle = cfg.pickVideo;
-            openPhotosPicker();
+            openDocumentPicker();
             return;
           }
           if (cfg.playToggle !== lastPlayToggle) {

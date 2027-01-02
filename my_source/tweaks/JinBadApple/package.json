@@ -1,7 +1,7 @@
 {
   "id": "com.jinbadapple.icons",
   "name": "JinBadApple",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "s86419549-ui",
   "section": "Fun",
   "description": "Animates real SpringBoard app icons (SBIconView) + snapshot clones into Bad Apple!! (or any .mp4/.mov) silhouettes with on-device AVAssetImageGenerator + CoreGraphics frame analysis, disk caching, BGM audio sync, and spring return-to-grid animation.",
@@ -20,7 +20,7 @@
     },
     {
       "key": "pickVideo",
-      "title": "Pick video from Photos (PHPicker)",
+      "title": "Pick video from Files (DocumentPicker)",
       "kind": "switch",
       "default": false
     },
@@ -101,7 +101,7 @@
     },
     {
       "kind": "note",
-      "title": "1) Toggle 'Pick video from Photos (PHPicker)' OR place badapple.mp4 in Files -> On My iPhone -> jinsb -> JinBadApple/. 2) Return to Home Screen and toggle 'Play / Stop Silhouette Show' ON. First run analyzes frames on-device and caches them for instant replay!"
+      "title": "1) Toggle 'Pick video from Files (DocumentPicker)' to open UIDocumentPickerViewController OR place badapple.mp4 in Files -> On My iPhone -> jinsb -> JinBadApple/. 2) Return to Home Screen and toggle 'Play / Stop Silhouette Show' ON. First run analyzes frames on-device and caches them for instant replay!"
     }
   ]
 }
