@@ -1,4 +1,4 @@
-// JinColorIcons v1.0.0 - Full-Color Video via Real SBIconView Movement & Dual-Icon Translucent Blending.
+// JinColorIcons v1.3.0 - Full-Color Video via Real SBIconView Movement & Dual-Icon Translucent Blending.
 // Strict visual rule: ZERO solid-color layers, ZERO color overlays, ZERO tint filters.
 // Every single frame is composed exclusively from real app icons (SBIconView) and their snapshot clones,
 // matched by representative RGB color + analytical optimal alpha blending of a second different app icon.
@@ -6,11 +6,29 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.3.0";
   const TAG_STAGE = 4990301;
   const TAG_HUD = 4990302;
   const TAG_PICKER_WIN = 4990303;
+  const TAG_CTRL_WIN = 4990310;
+  const TAG_BTN_PICK = 4990311;
+  const TAG_BTN_ANALYZE = 4990312;
+  const TAG_BTN_PLAY = 4990313;
+  const TAG_BTN_MIN = 4990314;
+  const TAG_BTN_EXPAND = 4990315;
   const WIN_LEVEL_PICKER = 10000065.0;
+  const WIN_LEVEL_CTRL = 10000045.0;
+  const retainedColors = {};
+  function setLayerCGColor(key, layer, setter, r, g, b, a) {
+    try {
+      const UIColor = getCls("UIColor");
+      if (!UIColor || !layer || !layer[setter]) return;
+      const col = UIColor.colorWithRed_green_blue_alpha_(r, g, b, a);
+      retainedColors[key] = col;
+      const cg = col.CGColor();
+      if (cg) layer[setter](cg);
+    } catch (_) {}
+  }
   const VIDEO_EXT_RE = /\.(mp4|mov|m4v|qt)$/i;
 
   const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -139,16 +157,22 @@
   // =========================================================================
 
   let isActive = true;
+  let isAnalyzing = false;
   let cfg = null;
   let lastPlayToggle = false;
   let lastPickToggle = false;
+  let lastAnalyzeToggle = false;
   let lastClearCacheToggle = false;
 
   function reloadConfig() {
     cfg = {
-      enabled: isActive && parseBool(getPref("enabled", true), true),
+      enabled: isActive,
       playToggle: parseBool(getPref("playToggle", false), false),
       pickVideo: parseBool(getPref("pickVideo", false), false),
+      analyzeNow: parseBool(getPref("analyzeNow", false), false),
+      showControlBar: parseBool(getPref("showControlBar", true), true),
+      autoPlayAfterPick: parseBool(getPref("autoPlayAfterPick", true), true),
+      portraitMode: String(getPref("portraitMode", "中央クロップ（正立・縦全画面）")),
       videoFile: String(getPref("videoFile", "video.mp4")).trim(),
       gridCols: Math.round(parseNum(getPref("gridCols", 10), 10, 6, 16)),
       gridRows: Math.round(parseNum(getPref("gridRows", 15), 15, 8, 24)),
@@ -307,6 +331,17 @@
     return [0, 0, Number(device.width) || 393, Number(device.height) || 852];
   }
 
+  function getSafeTop() {
+    try {
+      const wins = views("SBHomeScreenWindow");
+      if (wins && wins.length > 0 && wins[0].safeAreaInsets) {
+        const ins = wins[0].safeAreaInsets();
+        if (ins && Number(ins[0]) > 20) return Number(ins[0]);
+      }
+    } catch (_) {}
+    return 47;
+  }
+
   function showHud(text) {
     try {
       const UIWindow = getCls("UIWindow");
@@ -316,24 +351,28 @@
       if (!UIWindow || !UILabel) return;
       const scene = findActiveScene();
       const b = getScreenBounds(scene);
+      const topY = getSafeTop() + 48;
       if (!hudWin) {
-        hudWin = scene ? UIWindow.alloc().initWithWindowScene_(scene) : UIWindow.alloc().initWithFrame_([0, 0, b[2], 96]);
+        hudWin = scene ? UIWindow.alloc().initWithWindowScene_(scene) : UIWindow.alloc().initWithFrame_([0, topY, b[2], 40]);
         hudWin.setTag_(TAG_HUD);
         hudWin.setWindowLevel_(WIN_LEVEL_PICKER - 10);
         hudWin.setUserInteractionEnabled_(false);
         hudWin.setBackgroundColor_(UIColor.clearColor());
         whenGone(hudWin, "setHidden:", 1);
 
-        hudLabel = UILabel.alloc().initWithFrame_([24, 54, b[2] - 48, 34]);
+        hudLabel = UILabel.alloc().initWithFrame_([16, 2, b[2] - 32, 34]);
         hudLabel.setTextAlignment_(1);
         hudLabel.setTextColor_(UIColor.whiteColor());
-        hudLabel.setBackgroundColor_(UIColor.colorWithWhite_alpha_(0.0, 0.78));
-        hudLabel.setFont_(UIFont.boldSystemFontOfSize_(13));
+        hudLabel.setBackgroundColor_(UIColor.colorWithWhite_alpha_(0.05, 0.84));
+        hudLabel.setFont_(UIFont.boldSystemFontOfSize_(12.5));
         hudLabel.setClipsToBounds_(true);
         hudLabel.layer().setCornerRadius_(12);
+        hudLabel.layer().setBorderWidth_(0.8);
+        setLayerCGColor("hud_border", hudLabel.layer(), "setBorderColor_", 1, 1, 1, 0.25);
         hudWin.addSubview_(hudLabel);
       }
-      hudWin.setFrame_([0, 0, b[2], 100]);
+      hudWin.setFrame_([0, topY, b[2], 40]);
+      hudLabel.setFrame_([16, 2, b[2] - 32, 34]);
       hudLabel.setText_(String(text));
       hudWin.setHidden_(false);
     } catch (_) {}
@@ -343,9 +382,197 @@
     try { if (hudWin) hudWin.setHidden_(true); } catch (_) {}
   }
 
+  // Floating Home Screen Control Bar (📁 動画 / 🔍 解析 / ▶ 再生・⏹ 停止 / ━ 折りたたみ)
+  let ctrlWin = null;
+  let ctrlBarView = null;
+  let ctrlExpandBtn = null;
+  let ctrlPlayLabel = null;
+  let ctrlPlayBtn = null;
+  let ctrlAnalyzeLabel = null;
+  let ctrlCollapsed = false;
+  let ctrlTouchHooked = false;
+
+  function makePillButton(tag, frame, title, bgR, bgG, bgB, bgA) {
+    const UIView = getCls("UIView");
+    const UILabel = getCls("UILabel");
+    const UIColor = getCls("UIColor");
+    const UIFont = getCls("UIFont");
+    const btn = UIView.alloc().initWithFrame_(frame);
+    btn.setTag_(tag);
+    btn.setUserInteractionEnabled_(true);
+    btn.setBackgroundColor_(UIColor.colorWithRed_green_blue_alpha_(bgR, bgG, bgB, bgA));
+    btn.setClipsToBounds_(true);
+    btn.layer().setCornerRadius_(13);
+
+    const lbl = UILabel.alloc().initWithFrame_([0, 0, frame[2], frame[3]]);
+    lbl.setText_(title);
+    lbl.setTextAlignment_(1);
+    lbl.setTextColor_(UIColor.whiteColor());
+    lbl.setFont_(UIFont.boldSystemFontOfSize_(12));
+    lbl.setUserInteractionEnabled_(false);
+    btn.addSubview_(lbl);
+    return { view: btn, label: lbl };
+  }
+
+  function updateControlBarState() {
+    try {
+      const UIColor = getCls("UIColor");
+      if (ctrlPlayLabel && ctrlPlayBtn && UIColor) {
+        if (isPlayingShow) {
+          ctrlPlayLabel.setText_("⏹ 停止");
+          ctrlPlayBtn.setBackgroundColor_(UIColor.colorWithRed_green_blue_alpha_(0.88, 0.22, 0.26, 0.92));
+        } else {
+          ctrlPlayLabel.setText_("▶ 再生");
+          ctrlPlayBtn.setBackgroundColor_(UIColor.colorWithRed_green_blue_alpha_(0.16, 0.66, 0.42, 0.92));
+        }
+      }
+      if (ctrlAnalyzeLabel) {
+        ctrlAnalyzeLabel.setText_(isAnalyzing ? "⏳ 解析中" : "🔍 解析");
+      }
+      if (ctrlWin) {
+        ctrlWin.setHidden_(!isActive || !cfg.showControlBar);
+      }
+    } catch (_) {}
+  }
+
+  function layoutControlBar() {
+    if (!ctrlWin) return;
+    const scene = findActiveScene();
+    const b = getScreenBounds(scene);
+    const sw = b[2];
+    const topY = getSafeTop() + 4;
+    if (ctrlCollapsed) {
+      ctrlWin.setFrame_([sw - 50, topY, 38, 38]);
+      if (ctrlBarView) ctrlBarView.setHidden_(true);
+      if (ctrlExpandBtn) ctrlExpandBtn.setHidden_(false);
+    } else {
+      const barW = Math.min(350, sw - 20);
+      const barX = Math.round((sw - barW) * 0.5);
+      ctrlWin.setFrame_([barX, topY, barW, 38]);
+      if (ctrlBarView) {
+        ctrlBarView.setFrame_([0, 0, barW, 38]);
+        ctrlBarView.setHidden_(false);
+      }
+      if (ctrlExpandBtn) ctrlExpandBtn.setHidden_(true);
+    }
+  }
+
+  function installControlBarTouchHook() {
+    if (ctrlTouchHooked || typeof hook !== "function") return;
+    ctrlTouchHooked = true;
+    try {
+      hook("UIView", "touchesEnded:withEvent:", function (self, orig, touches, event) {
+        let handled = false;
+        try {
+          const t = self && self.tag ? Number(self.tag()) : 0;
+          if (t === TAG_BTN_PICK) {
+            handled = true;
+            openDocumentPicker();
+          } else if (t === TAG_BTN_ANALYZE) {
+            handled = true;
+            startAnalyzeOnly();
+          } else if (t === TAG_BTN_PLAY) {
+            handled = true;
+            if (isPlayingShow) stopShow(true);
+            else startShow();
+          } else if (t === TAG_BTN_MIN) {
+            handled = true;
+            ctrlCollapsed = true;
+            layoutControlBar();
+          } else if (t === TAG_BTN_EXPAND) {
+            handled = true;
+            ctrlCollapsed = false;
+            layoutControlBar();
+          }
+        } catch (e) {
+          safeLog("controlBar tap error:", e);
+        }
+        if (!handled) return orig(touches, event);
+      });
+    } catch (e) {
+      safeLog("controlBar hook error:", e);
+    }
+  }
+
+  function ensureControlBar() {
+    if (!cfg.showControlBar || !isActive) {
+      try { if (ctrlWin) ctrlWin.setHidden_(true); } catch (_) {}
+      return;
+    }
+    installControlBarTouchHook();
+    if (ctrlWin) {
+      layoutControlBar();
+      updateControlBarState();
+      return;
+    }
+    try {
+      const UIWindow = getCls("UIWindow");
+      const UIView = getCls("UIView");
+      const UIColor = getCls("UIColor");
+      if (!UIWindow || !UIView || !UIColor) return;
+      const scene = findActiveScene();
+      const b = getScreenBounds(scene);
+      const sw = b[2];
+      const barW = Math.min(350, sw - 20);
+      const barX = Math.round((sw - barW) * 0.5);
+      const topY = getSafeTop() + 4;
+
+      ctrlWin = scene ? UIWindow.alloc().initWithWindowScene_(scene) : UIWindow.alloc().initWithFrame_([barX, topY, barW, 38]);
+      ctrlWin.setTag_(TAG_CTRL_WIN);
+      ctrlWin.setWindowLevel_(WIN_LEVEL_CTRL);
+      ctrlWin.setUserInteractionEnabled_(true);
+      ctrlWin.setBackgroundColor_(UIColor.clearColor());
+      whenGone(ctrlWin, "setHidden:", 1);
+
+      ctrlBarView = UIView.alloc().initWithFrame_([0, 0, barW, 38]);
+      ctrlBarView.setBackgroundColor_(UIColor.colorWithWhite_alpha_(0.08, 0.84));
+      ctrlBarView.setClipsToBounds_(true);
+      ctrlBarView.layer().setCornerRadius_(19);
+      ctrlBarView.layer().setBorderWidth_(1.0);
+      setLayerCGColor("ctrl_border", ctrlBarView.layer(), "setBorderColor_", 1, 1, 1, 0.24);
+      ctrlWin.addSubview_(ctrlBarView);
+
+      const gap = 6;
+      const minW = 34;
+      const btnW = Math.floor((barW - 12 - minW - gap * 3) / 3);
+      const y = 5, h = 28;
+      let x = 6;
+
+      const bPick = makePillButton(TAG_BTN_PICK, [x, y, btnW, h], "📁 動画", 0.22, 0.48, 0.88, 0.90);
+      ctrlBarView.addSubview_(bPick.view);
+      x += btnW + gap;
+
+      const bAnalyze = makePillButton(TAG_BTN_ANALYZE, [x, y, btnW, h], "🔍 解析", 0.48, 0.34, 0.84, 0.90);
+      ctrlAnalyzeLabel = bAnalyze.label;
+      ctrlBarView.addSubview_(bAnalyze.view);
+      x += btnW + gap;
+
+      const bPlay = makePillButton(TAG_BTN_PLAY, [x, y, btnW, h], "▶ 再生", 0.16, 0.66, 0.42, 0.92);
+      ctrlPlayBtn = bPlay.view;
+      ctrlPlayLabel = bPlay.label;
+      ctrlBarView.addSubview_(bPlay.view);
+      x += btnW + gap;
+
+      const bMin = makePillButton(TAG_BTN_MIN, [x, y, minW, h], "━", 0.32, 0.34, 0.38, 0.85);
+      ctrlBarView.addSubview_(bMin.view);
+
+      const bExp = makePillButton(TAG_BTN_EXPAND, [0, 0, 38, 38], "🎨", 0.10, 0.12, 0.18, 0.88);
+      bExp.view.layer().setCornerRadius_(19);
+      bExp.view.layer().setBorderWidth_(1.0);
+      setLayerCGColor("ctrl_exp_border", bExp.view.layer(), "setBorderColor_", 1, 1, 1, 0.28);
+      bExp.view.setHidden_(true);
+      ctrlExpandBtn = bExp.view;
+      ctrlWin.addSubview_(ctrlExpandBtn);
+
+      layoutControlBar();
+      updateControlBarState();
+    } catch (e) {
+      safeLog("controlBar init error:", e);
+    }
+  }
+
   let pickerHostVC = null;
   let activePickerVC = null;
-        activePickerVC = null;
 
   function savePickedVideo(srcPath) {
     const fm = getFM();
@@ -381,8 +608,13 @@
       clearAllCaches();
       safeLog("picked video saved:", dest);
       try {
-        showHud("JinColorIcons: 動画を設定しました (video" + ext + ")");
-        after(2.2, hideHud);
+        if (cfg.autoPlayAfterPick) {
+          showHud("動画を設定しました → 自動で縦変換＆解析を開始します...");
+          after(0.45, function () { startShow(); });
+        } else {
+          showHud("動画を設定しました！「🔍 解析」または「▶ 再生」を押してください");
+          after(3.0, hideHud);
+        }
       } catch (_) {}
     }
     return ok;
@@ -786,8 +1018,47 @@
     return [finalA, finalB, finalAlpha100];
   }
 
+  function detectVideoOrientation(asset) {
+    let dispW = 0, dispH = 0;
+    try {
+      const tracks = asset.tracksWithMediaType_ ? asset.tracksWithMediaType_("vide") : null;
+      const cnt = tracks ? Number(tracks.count ? tracks.count() : (tracks.length || 0)) : 0;
+      if (cnt > 0) {
+        const tr = tracks.objectAtIndex_ ? tracks.objectAtIndex_(0) : tracks[0];
+        if (tr) {
+          const sz = tr.naturalSize ? tr.naturalSize() : null;
+          const nw = sz ? Number(sz[0]) : 0;
+          const nh = sz ? Number(sz[1]) : 0;
+          let a = 1, b = 0, c = 0, d = 1;
+          try {
+            const tf = tr.preferredTransform ? tr.preferredTransform() : null;
+            if (tf && tf.length >= 4) {
+              a = Number(tf[0]); b = Number(tf[1]); c = Number(tf[2]); d = Number(tf[3]);
+            }
+          } catch (_) {}
+          dispW = Math.round(Math.abs(nw * a + nh * c));
+          dispH = Math.round(Math.abs(nw * b + nh * d));
+        }
+      }
+    } catch (_) {}
+    return {
+      width: dispW,
+      height: dispH,
+      isLandscape: dispW > 0 && dispH > 0 && dispW > dispH * 1.05
+    };
+  }
+
+  function getPortraitModeTag() {
+    const m = String(cfg.portraitMode || "");
+    if (m.indexOf("90度回転") !== -1) return "PR";
+    if (m.indexOf("変換しない") !== -1) return "ORIG";
+    return "PC"; // 中央クロップ（正立・縦全画面）
+  }
+
   // Sample a video frame CGImage into a cols x rows grid of (baseIdx, overlayIdx, alpha100) triples.
-  function analyzeFrameCGImage(cgImgRef, cols, rows, palette, allowDual) {
+  // Automatically converts landscape frames (w > h) into portrait via center-crop or 90-deg rotation,
+  // and handles iOS ARM64 BGRA vs RGBA pixel byte order accurately.
+  function analyzeFrameCGImage(cgImgRef, cols, rows, palette, allowDual, portraitTag) {
     const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
     if (!tools || typeof tools.C !== "function" || !cgImgRef) return null;
     const cgPtr = (typeof cgImgRef === "bigint") ? cgImgRef : (tools.unwrap ? tools.unwrap(cgImgRef) : cgImgRef);
@@ -801,6 +1072,16 @@
       const bpp = Math.max(1, Number(tools.C("CGImageGetBitsPerPixel", cgPtr)) >> 3);
       if (w <= 0 || h <= 0 || bpr <= 0) return null;
 
+      let isBGRA = false;
+      try {
+        const binfo = Number(tools.C("CGImageGetBitmapInfo", cgPtr));
+        const byteOrder = binfo & 0x7000;
+        const alphaInfo = binfo & 0x1F;
+        if (byteOrder === 0x2000 && (alphaInfo === 2 || alphaInfo === 4 || alphaInfo === 6)) {
+          isBGRA = true;
+        }
+      } catch (_) {}
+
       const prov = tools.C("CGImageGetDataProvider", cgPtr);
       if (!prov) return null;
       cfDataPtr = tools.C("CGDataProviderCopyData", prov);
@@ -809,17 +1090,57 @@
       const nsData = tools.wrap(tools.nativeAt(cfDataPtr));
       const bytes = decodeBase64ToBytes(String(nsData.base64EncodedStringWithOptions_(0)));
 
+      const frameIsLandscape = w > h * 1.05;
+      const useRotate = frameIsLandscape && portraitTag === "PR";
+      const useCenterCrop = frameIsLandscape && portraitTag === "PC";
+
+      let cropX0 = 0, cropW = w;
+      if (useCenterCrop) {
+        const targetAspect = cols / Math.max(1, rows);
+        cropW = Math.max(1, Math.min(w, Math.round(h * targetAspect)));
+        cropX0 = Math.floor((w - cropW) * 0.5);
+      }
+
       const out = new Array(cols * rows * 3);
       let k = 0;
       for (let gy = 0; gy < rows; gy++) {
-        const py = Math.min(h - 1, Math.floor((gy + 0.5) * h / rows));
-        const rowOff = py * bpr;
         for (let gx = 0; gx < cols; gx++) {
-          const px = Math.min(w - 1, Math.floor((gx + 0.5) * w / cols));
-          const idx = rowOff + px * bpp;
-          const r = idx < bytes.length ? bytes[idx] : 0;
-          const g = (idx + 1) < bytes.length ? bytes[idx + 1] : 0;
-          const b = (idx + 2) < bytes.length ? bytes[idx + 2] : 0;
+          let px, py;
+          if (useRotate) {
+            px = Math.min(w - 1, Math.max(0, Math.floor((gy + 0.5) * w / rows)));
+            py = Math.min(h - 1, Math.max(0, Math.floor((cols - 1 - gx + 0.5) * h / cols)));
+          } else if (useCenterCrop) {
+            px = Math.min(w - 1, Math.max(0, cropX0 + Math.floor((gx + 0.5) * cropW / cols)));
+            py = Math.min(h - 1, Math.max(0, Math.floor((gy + 0.5) * h / rows)));
+          } else {
+            px = Math.min(w - 1, Math.max(0, Math.floor((gx + 0.5) * w / cols)));
+            py = Math.min(h - 1, Math.max(0, Math.floor((gy + 0.5) * h / rows)));
+          }
+
+          let sr = 0, sg = 0, sb = 0, cnt = 0;
+          for (let oy = 0; oy <= 1; oy++) {
+            const sy = Math.min(h - 1, py + oy);
+            const rowOff = sy * bpr;
+            for (let ox = 0; ox <= 1; ox++) {
+              const sx = Math.min(w - 1, px + ox);
+              const idx = rowOff + sx * bpp;
+              if (idx + 2 >= bytes.length) continue;
+              if (isBGRA) {
+                sb += bytes[idx];
+                sg += bytes[idx + 1];
+                sr += bytes[idx + 2];
+              } else {
+                sr += bytes[idx];
+                sg += bytes[idx + 1];
+                sb += bytes[idx + 2];
+              }
+              cnt++;
+            }
+          }
+          const r = cnt > 0 ? Math.round(sr / cnt) : 0;
+          const g = cnt > 0 ? Math.round(sg / cnt) : 0;
+          const b = cnt > 0 ? Math.round(sb / cnt) : 0;
+
           const solved = solveBestDualIcon(r, g, b, palette, allowDual);
           out[k++] = solved[0];
           out[k++] = solved[1];
@@ -856,6 +1177,48 @@
   let showStartWallMs = 0;
   let lastRenderedFrameIdx = -1;
 
+  function findVisibleOnScreenIcons(bounds) {
+    const sw = (bounds && bounds[2]) || 428;
+    const sh = (bounds && bounds[3]) || 926;
+    const iconViews = views("SBIconView") || [];
+    const visible = [];
+    const seen = new Set();
+
+    for (let i = 0; i < iconViews.length; i++) {
+      const iv = iconViews[i];
+      if (!iv || seen.has(iv)) continue;
+      seen.add(iv);
+      try {
+        if (iv.window && !iv.window()) continue;
+        if (iv.isHidden && iv.isHidden()) continue;
+        if (iv.alpha && Number(iv.alpha()) < 0.05) continue;
+        const sup = iv.superview ? iv.superview() : null;
+        if (!sup) continue;
+        const b = iv.bounds ? iv.bounds() : null;
+        if (!b || b[2] < 36 || b[3] < 36 || b[2] > 140) continue;
+
+        if (iv.convertPoint_toView_) {
+          const pt = iv.convertPoint_toView_([Number(b[2]) * 0.5, Number(b[3]) * 0.5], null);
+          if (pt) {
+            const sx = Number(pt[0]), sy = Number(pt[1]);
+            if (sx < -16 || sx > sw + 16 || sy < -16 || sy > sh + 16) continue;
+          }
+        }
+        visible.push(iv);
+      } catch (_) {}
+    }
+    return visible;
+  }
+
+  function extractPaletteInPlace(bounds) {
+    const visible = findVisibleOnScreenIcons(bounds);
+    const palette = [];
+    for (let i = 0; i < visible.length; i++) {
+      palette.push(extractIconRepresentativeRGB(visible[i], i));
+    }
+    return palette;
+  }
+
   function collectRealIconsAndPalette(hostView, bounds) {
     const UIView = getCls("UIView");
     const UIColor = getCls("UIColor");
@@ -867,21 +1230,15 @@
     hostView.addSubview_(stage);
     whenGone(stage, "setHidden:", 1);
 
-    const iconViews = views("SBIconView");
+    const visibleIcons = findVisibleOnScreenIcons(bounds);
     const records = [];
-    const seen = new Set();
 
-    for (let i = 0; i < iconViews.length; i++) {
-      const iv = iconViews[i];
-      if (!iv || seen.has(iv)) continue;
-      seen.add(iv);
+    for (let i = 0; i < visibleIcons.length; i++) {
+      const iv = visibleIcons[i];
       try {
-        if (iv.isHidden && iv.isHidden()) continue;
         const sup = iv.superview ? iv.superview() : null;
         if (!sup) continue;
         const b = iv.bounds ? iv.bounds() : null;
-        if (!b || b[2] < 36 || b[3] < 36 || b[2] > 140) continue;
-
         const origCenter = iv.center();
         const origTransform = iv.transform ? iv.transform() : [1, 0, 0, 1, 0, 0];
         const origAlpha = iv.alpha ? Number(iv.alpha()) : 1.0;
@@ -902,7 +1259,7 @@
           origAlpha: origAlpha,
           stageCenter: [Number(stageCenter[0]), Number(stageCenter[1])],
           rgb: rgb,
-          iconWidth: Number(b[2]) || 60
+          iconWidth: (b && Number(b[2])) || 60
         });
       } catch (_) {}
     }
@@ -921,7 +1278,7 @@
     });
     overlayPools = records.map(function () { return []; });
 
-    safeLog("collected real icons for color palette:", records.length);
+    safeLog("collected visible real icons for color palette:", records.length);
     return records.length > 0;
   }
 
@@ -1208,55 +1565,80 @@
 
   function stopShow(animateReturn) {
     analysisToken++;
+    isAnalyzing = false;
     hideHud();
-    if (!isPlayingShow && realIconRecords.length === 0) return;
+    if (!isPlayingShow && realIconRecords.length === 0) {
+      updateControlBarState();
+      return;
+    }
     isPlayingShow = false;
     lastRenderedFrameIdx = -1;
     stopDisplayLoop();
     stopSyncedAudio();
     currentData = null;
     animateReturnToGrid(!!animateReturn);
+    updateControlBarState();
   }
 
-  function analyzeAndPlay(videoPath, hostView) {
-    const palette = realIconRecords.map(function (r) { return r.rgb; });
+  function buildCachePath(videoPath, cols, rows, fps, paletteLen, dualBlend, portraitTag) {
+    const baseName = String(videoPath).split("/").pop().replace(/[^A-Za-z0-9._-]/g, "_");
+    return discoverDir() + "/cache/" + baseName + "_" + cols + "x" + rows + "_" + fps + "_" + paletteLen + "_" + (dualBlend ? "D" : "S") + "_" + portraitTag + ".json";
+  }
+
+  function runVideoAnalysis(videoPath, palette, hostView, autoPlayAfter, forceReanalyze) {
     const cols = cfg.gridCols;
     const rows = cfg.gridRows;
     const fps = cfg.analysisFps;
-    const baseName = String(videoPath).split("/").pop().replace(/[^A-Za-z0-9._-]/g, "_");
-    const cachePath = discoverDir() + "/cache/" + baseName + "_" + cols + "x" + rows + "_" + fps + "_" + palette.length + "_" + (cfg.dualBlend ? "D" : "S") + ".json";
+    const portraitTag = getPortraitModeTag();
+    const cachePath = buildCachePath(videoPath, cols, rows, fps, palette.length, cfg.dualBlend, portraitTag);
 
     function beginPlayback(data) {
-      if (!cfg.enabled) { stopShow(false); return; }
+      if (!isActive) { stopShow(false); return; }
+      if (realIconRecords.length === 0) {
+        if (!collectRealIconsAndPalette(hostView, showBounds)) {
+          showHud("ホーム画面のアイコンを取得できませんでした");
+          after(2.2, hideHud);
+          return;
+        }
+      }
       currentData = data;
       isPlayingShow = true;
       lastRenderedFrameIdx = -1;
       showStartWallMs = Date.now();
       startSyncedAudio(videoPath);
       startDisplayLoop();
-      safeLog("full-color icon playback started! frames=" + data.frames.length + " grid=" + cols + "x" + rows);
+      updateControlBarState();
+      safeLog("full-color icon playback started! frames=" + data.frames.length + " grid=" + cols + "x" + rows + " portrait=" + portraitTag);
     }
 
-    const cached = readTextFile(cachePath);
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached);
-        if (parsed && parsed.frames && parsed.frames.length > 0) {
-          safeLog("cache hit:", parsed.frames.length, "frames");
-          beginPlayback(parsed);
-          return;
-        }
-      } catch (_) {}
+    if (!forceReanalyze) {
+      const cached = readTextFile(cachePath);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.frames && parsed.frames.length > 0) {
+            safeLog("cache hit:", parsed.frames.length, "frames");
+            if (autoPlayAfter) {
+              beginPlayback(parsed);
+            } else {
+              showHud("解析済みキャッシュがあります！▶ 再生 で即スタート");
+              after(2.4, hideHud);
+            }
+            return;
+          }
+        } catch (_) {}
+      }
     }
 
     if (!ensureAVLoaded()) {
-      showHud("JinColorIcons: AVFoundation unavailable");
+      showHud("AVFoundation が利用できません");
       after(2.0, hideHud);
-      stopShow(false);
       return;
     }
 
     const token = ++analysisToken;
+    isAnalyzing = true;
+    updateControlBarState();
     try {
       const NSURL = getCls("NSURL");
       const AVURLAsset = getCls("AVURLAsset");
@@ -1265,78 +1647,137 @@
       const durStruct = asset.duration();
       const durationSec = (durStruct && durStruct[1] > 0) ? (Number(durStruct[0]) / Number(durStruct[1])) : 0;
       if (!isFinite(durationSec) || durationSec <= 0.1) {
-        showHud("JinColorIcons: invalid video");
-        after(2.0, hideHud);
-        stopShow(false);
+        isAnalyzing = false;
+        updateControlBarState();
+        showHud("動画が読み込めませんでした（別の動画を選択してください）");
+        after(2.5, hideHud);
         return;
       }
 
+      const orient = detectVideoOrientation(asset);
+      const willConvertPortrait = orient.isLandscape && portraitTag !== "ORIG";
       const totalFrames = Math.min(3600, Math.max(1, Math.floor(durationSec * fps)));
       const gen = AVAssetImageGenerator.assetImageGeneratorWithAsset_(asset);
       gen.setAppliesPreferredTrackTransform_(true);
-      gen.setMaximumSize_([cols * 2, rows * 2]);
+      const maxDim = Math.max(cols, rows) * 6;
+      gen.setMaximumSize_([maxDim, maxDim]);
       try {
         gen.setRequestedTimeToleranceBefore_([0, 1000, 1, 0]);
         gen.setRequestedTimeToleranceAfter_([0, 1000, 1, 0]);
       } catch (_) {}
 
+      const prefix = willConvertPortrait
+        ? ("横動画(" + orient.width + "x" + orient.height + ")→縦変換＆解析中 ")
+        : "フルカラー解析中 ";
+      if (willConvertPortrait) {
+        safeLog("landscape video detected (" + orient.width + "x" + orient.height + "), auto-converting to portrait mode=" + portraitTag);
+      }
+
       const frames = [];
       let idx = 0;
-      showHud("JinColorIcons: フルカラー解析中 0% (0/" + totalFrames + ")");
+      showHud(prefix + "0% (0/" + totalFrames + ")");
 
       function stepChunk() {
-        if (token !== analysisToken) { hideHud(); return; }
+        if (token !== analysisToken) {
+          isAnalyzing = false;
+          updateControlBarState();
+          hideHud();
+          return;
+        }
         const end = Math.min(totalFrames, idx + 3);
         for (; idx < end; idx++) {
           const ms = Math.round((idx / fps) * 1000);
           let arr = null;
           try {
             const cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
-            if (cgImg) arr = analyzeFrameCGImage(cgImg, cols, rows, palette, cfg.dualBlend);
+            if (cgImg) arr = analyzeFrameCGImage(cgImg, cols, rows, palette, cfg.dualBlend, portraitTag);
           } catch (_) {}
           frames.push(arr || new Array(cols * rows * 3).fill(0));
         }
         const pct = Math.round((idx / totalFrames) * 100);
-        showHud("JinColorIcons: フルカラー解析中 " + pct + "% (" + idx + "/" + totalFrames + ")");
+        showHud(prefix + pct + "% (" + idx + "/" + totalFrames + ")");
         if (idx < totalFrames) {
           after(0.015, stepChunk);
         } else {
-          const data = { version: VERSION, fps: fps, duration: durationSec, cols: cols, rows: rows, frames: frames };
+          isAnalyzing = false;
+          updateControlBarState();
+          const data = {
+            version: VERSION,
+            fps: fps,
+            duration: durationSec,
+            cols: cols,
+            rows: rows,
+            portraitMode: portraitTag,
+            landscapeConverted: willConvertPortrait,
+            frames: frames
+          };
           writeTextFile(cachePath, JSON.stringify(data));
-          showHud("JinColorIcons: 解析完了！再生開始");
-          after(0.5, hideHud);
-          beginPlayback(data);
+          if (autoPlayAfter) {
+            showHud(willConvertPortrait ? "縦変換＆解析完了！再生開始" : "解析完了！再生開始");
+            after(0.8, hideHud);
+            beginPlayback(data);
+          } else {
+            showHud(willConvertPortrait ? "縦変換＆解析完了！▶ 再生 でスタートできます" : "解析完了！▶ 再生 でスタートできます");
+            after(2.8, hideHud);
+          }
         }
       }
       after(0.05, stepChunk);
     } catch (e) {
+      isAnalyzing = false;
+      updateControlBarState();
       safeLog("analysis error:", e);
-      stopShow(false);
+      showHud("解析エラーが発生しました");
+      after(2.0, hideHud);
     }
+  }
+
+  function resolveHomeHost() {
+    const hosts = views("SBHomeScreenWindow");
+    return (hosts && hosts.length > 0) ? hosts[0] : (views("SBRootFolderView")[0] || null);
+  }
+
+  function startAnalyzeOnly() {
+    if (isPlayingShow) stopShow(true);
+    const videoPath = resolveVideoPath();
+    if (!videoPath) {
+      showHud("動画が未選択です！「📁 動画」から選んでください");
+      after(2.8, hideHud);
+      return;
+    }
+    const hostView = resolveHomeHost();
+    showBounds = (hostView && hostView.bounds) ? hostView.bounds() : getScreenBounds(findActiveScene());
+    const palette = extractPaletteInPlace(showBounds);
+    if (palette.length === 0) {
+      showHud("ホーム画面を表示してから「🔍 解析」を押してください");
+      after(2.5, hideHud);
+      return;
+    }
+    runVideoAnalysis(videoPath, palette, hostView, false, true);
   }
 
   function startShow() {
     if (isPlayingShow) return;
     const videoPath = resolveVideoPath();
     if (!videoPath) {
-      showHud("JinColorIcons: 動画が見つかりません（設定で選択してください）");
+      showHud("動画が未選択です！「📁 動画」から選んでください");
+      after(2.8, hideHud);
+      return;
+    }
+    const hostView = resolveHomeHost();
+    if (!hostView) {
+      showHud("ホーム画面に戻ってから「▶ 再生」を押してください");
       after(2.5, hideHud);
       return;
     }
-    const hosts = views("SBHomeScreenWindow");
-    const hostView = (hosts && hosts.length > 0) ? hosts[0] : (views("SBRootFolderView")[0] || null);
-    if (!hostView) {
-      showHud("JinColorIcons: ホーム画面で再生してください");
-      after(2.0, hideHud);
-      return;
-    }
     showBounds = hostView.bounds ? hostView.bounds() : getScreenBounds(findActiveScene());
-    if (!collectRealIconsAndPalette(hostView, showBounds)) {
-      showHud("JinColorIcons: アプリアイコンが見つかりません");
-      after(2.0, hideHud);
+    const palette = extractPaletteInPlace(showBounds);
+    if (palette.length === 0) {
+      showHud("ホーム画面のアイコンが見つかりません");
+      after(2.2, hideHud);
       return;
     }
-    analyzeAndPlay(videoPath, hostView);
+    runVideoAnalysis(videoPath, palette, hostView, true, false);
   }
 
   // =========================================================================
@@ -1350,27 +1791,36 @@
       reloadConfig();
       lastPlayToggle = cfg.playToggle;
       lastPickToggle = cfg.pickVideo;
+      lastAnalyzeToggle = cfg.analyzeNow;
       lastClearCacheToggle = cfg.clearCache;
       safeLog("folder:", discoverDir());
+      after(0.4, function () { ensureControlBar(); });
 
       onPrefs(function () {
         try {
           reloadConfig();
+          ensureControlBar();
           if (cfg.clearCache !== lastClearCacheToggle) {
             lastClearCacheToggle = cfg.clearCache;
             clearAllCaches();
+            showHud("解析キャッシュを削除しました");
+            after(1.8, hideHud);
           }
           if (cfg.pickVideo !== lastPickToggle) {
             lastPickToggle = cfg.pickVideo;
             openDocumentPicker();
             return;
           }
+          if (cfg.analyzeNow !== lastAnalyzeToggle) {
+            lastAnalyzeToggle = cfg.analyzeNow;
+            startAnalyzeOnly();
+            return;
+          }
           if (cfg.playToggle !== lastPlayToggle) {
             lastPlayToggle = cfg.playToggle;
             if (isPlayingShow) stopShow(true);
-            else if (cfg.enabled) startShow();
+            else startShow();
           }
-          if (!cfg.enabled && isPlayingShow) stopShow(true);
         } catch (e) {
           safeLog("onPrefs error:", e);
         }
@@ -1381,6 +1831,7 @@
           isActive = !!on;
           reloadConfig();
           if (!isActive) stopShow(true);
+          ensureControlBar();
         } catch (_) {}
       });
 

@@ -1,38 +1,59 @@
 {
   "id": "com.jincoloricons.mosaic",
   "name": "JinColorIcons",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "author": "s86419549-ui",
   "section": "Fun",
-  "description": "Full-color video playback on Home Screen using ONLY real SBIconView physical movement + dual-icon translucent blending (zero solid-color overlays or tints). Includes on-device icon color extraction, frame analysis with cache, UIDocumentPickerViewController/Files support, BGM sync, and smooth return-to-grid.",
+  "description": "実物のアプリアイコン(SBIconView)の物理移動と2アイコン半透明ブレンドだけでホーム画面にフルカラー動画を再生。画面上の操作バー(動画選択・解析・再生/停止)と横動画の自動縦変換に対応。",
   "prefs": [
     {
-      "key": "enabled",
-      "title": "Enable JinColorIcons",
+      "kind": "note",
+      "title": "【使い方】ホーム画面上部の操作バー「📁 動画 → 🔍 解析 → ▶ 再生」から直接操作できます。設定からも下の①→②→③の順で実行可能。横動画は自動で縦に変換してから解析・再生します。"
+    },
+    {
+      "key": "pickVideo",
+      "title": "① 動画を選ぶ（ファイルから選択→自動で縦変換＆解析）",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "analyzeNow",
+      "title": "② 動画を解析する（横動画は自動縦変換・再解析）",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "playToggle",
+      "title": "③ フルカラー再生 ／ 停止（ホーム画面で実行）",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "showControlBar",
+      "title": "ホーム画面に操作バー（動画・解析・再生/停止）を表示",
       "kind": "switch",
       "default": true
     },
     {
-      "key": "playToggle",
-      "title": "▶ Play / Stop Full-Color Icon Video",
+      "key": "autoPlayAfterPick",
+      "title": "動画選択後に自動で解析＆再生を開始",
       "kind": "switch",
-      "default": false
+      "default": true
     },
     {
-      "key": "pickVideo",
-      "title": "Pick video from Files (DocumentPicker)",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "videoFile",
-      "title": "Video file (filename / path)",
-      "kind": "text",
-      "default": "video.mp4"
+      "key": "portraitMode",
+      "title": "横動画の自動縦変換モード",
+      "kind": "picker",
+      "default": "中央クロップ（正立・縦全画面）",
+      "options": [
+        "中央クロップ（正立・縦全画面）",
+        "90度回転（全画面・切れなし）",
+        "変換しない（そのまま）"
+      ]
     },
     {
       "key": "gridCols",
-      "title": "Grid columns (higher = sharper)",
+      "title": "グリッド列数（高いほど高精細）",
       "kind": "slider",
       "default": 10,
       "min": 6,
@@ -41,7 +62,7 @@
     },
     {
       "key": "gridRows",
-      "title": "Grid rows (higher = sharper)",
+      "title": "グリッド行数（高いほど高精細）",
       "kind": "slider",
       "default": 15,
       "min": 8,
@@ -49,20 +70,8 @@
       "step": 1
     },
     {
-      "key": "clonePadding",
-      "title": "Clone icon snapshots to fill grid",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "dualBlend",
-      "title": "Dual-icon translucent color blending",
-      "kind": "switch",
-      "default": true
-    },
-    {
       "key": "analysisFps",
-      "title": "Analysis FPS (lower = faster parse)",
+      "title": "解析FPS（低いほど解析が速い）",
       "kind": "slider",
       "default": 10,
       "min": 6,
@@ -70,20 +79,32 @@
       "step": 2
     },
     {
+      "key": "clonePadding",
+      "title": "アイコン複製でグリッドを埋める",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "dualBlend",
+      "title": "2アイコン半透明ブレンド（フルカラー再現）",
+      "kind": "switch",
+      "default": true
+    },
+    {
       "key": "enableRotation",
-      "title": "Subtle motion spin on icon travel",
+      "title": "アイコン移動時の回転演出",
       "kind": "switch",
       "default": true
     },
     {
       "key": "audioEnabled",
-      "title": "Play BGM audio in sync",
+      "title": "動画の音声（BGM）を同時再生",
       "kind": "switch",
       "default": true
     },
     {
       "key": "audioVolume",
-      "title": "BGM volume",
+      "title": "BGM音量",
       "kind": "slider",
       "default": 0.85,
       "min": 0.0,
@@ -91,14 +112,16 @@
       "step": 0.05
     },
     {
-      "key": "clearCache",
-      "title": "Re-analyze video (clear cache)",
-      "kind": "switch",
-      "default": false
+      "key": "videoFile",
+      "title": "動画ファイル名（手動指定する場合）",
+      "kind": "text",
+      "default": "video.mp4"
     },
     {
-      "kind": "note",
-      "title": "Zero color overlays! Every pixel is rendered purely by moving real SBIconViews and blending two different app icons together. Pick a video via Files (UIDocumentPickerViewController) or put video.mp4 in Files -> On My iPhone -> jinsb -> JinColorIcons/, then toggle Play."
+      "key": "clearCache",
+      "title": "解析キャッシュを削除する",
+      "kind": "switch",
+      "default": false
     }
   ]
 }
