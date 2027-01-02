@@ -13,7 +13,7 @@
   // 1. Constants, Config & Cached Palette
   // =========================================================================
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
 
   const TAG_STRIP_WIN = 4870145;
   const TAG_PIE_WIN = 4870146;
@@ -198,6 +198,8 @@
   let lastPieInteractive = null;
   let pieStageLaidOut = false;
   let lastHapticTime = 0;
+  let movedHookInstalled = false;
+  let lastNodeCount = -1;
 
   // Quick App Picker UI references (lazy).
   let pickerCard = null;
@@ -319,7 +321,8 @@
       yPct: yPct,
       accentName: accentName,
       accentRGB: ac,
-      slices: slices
+      slices: slices,
+      dragPreview: parseBoolPref(getPref("dragPreview", false), false)
     };
 
     try {
@@ -890,10 +893,14 @@
     w.setClipsToBounds_(false);
     whenGone(w, "setHidden:", 1);
 
-    // FloatingButton: 44x44pt translucent glass circle inside 56x56pt touch area.
-    const btn = ensureBlurView([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE], FLOAT_BTN_SIZE / 2);
+    // FloatingButton: lightweight translucent circle (zero 24/7 WindowServer backdrop blur overhead).
+    const btn = cls("UIView").alloc().initWithFrame_([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE]);
+    btn.setBackgroundColor_(cachedColors.dark92);
+    btn.setUserInteractionEnabled_(false);
+    btn.layer().setCornerRadius_(FLOAT_BTN_SIZE / 2);
     btn.layer().setBorderWidth_(1.5);
-    const btnBody = getBlurContentView(btn);
+    btn.setClipsToBounds_(true);
+    const btnBody = btn;
 
     const btnTint = cls("UIView").alloc().initWithFrame_([0, 0, FLOAT_BTN_SIZE, FLOAT_BTN_SIZE]);
     btnTint.setBackgroundColor_(cachedColors.floatTint);
@@ -1287,35 +1294,28 @@
 
   function populatePieSlices(items) {
     const count = items.length;
+    const countChanged = (count !== lastNodeCount);
     const step = (2 * Math.PI) / count;
 
     for (let i = 0; i < MAX_SLICES; i++) {
       const node = pieNodes[i];
       if (i >= count) {
-        node.holder.setHidden_(true);
+        if (countChanged) node.holder.setHidden_(true);
         continue;
       }
       const info = resolveAppInfo(items[i]);
-      const angle = -Math.PI / 2 + i * step;
-      const nx = pieOuterR + Math.cos(angle) * pieIconR;
-      const ny = pieOuterR + Math.sin(angle) * pieIconR;
-
-      node.holder.setHidden_(false);
-      node.holder.setCenter_([nx, ny]);
-      node.holder.setTransform_(IDENTITY_TRANSFORM);
-      node.highlightBg.setAlpha_(0.0);
-      node.highlightBg.setBackgroundColor_(cachedColors.accentSoft);
-      if (cachedColors.cgAccentBorder) {
-        try {
-          node.highlightBg.layer().setBorderColor_(cachedColors.cgAccentBorder);
-        } catch (_) {}
+      if (countChanged) {
+        const angle = -Math.PI / 2 + i * step;
+        const nx = pieOuterR + Math.cos(angle) * pieIconR;
+        const ny = pieOuterR + Math.sin(angle) * pieIconR;
+        node.holder.setHidden_(false);
+        node.holder.setCenter_([nx, ny]);
       }
 
       if (info.icon) {
         node.iconView.setImage_(info.icon);
         node.iconView.setHidden_(false);
         node.glyphLabel.setHidden_(true);
-        node.tile.setBackgroundColor_(cachedColors.dark65);
       } else {
         node.iconView.setHidden_(true);
         node.glyphLabel.setHidden_(false);
@@ -1324,30 +1324,21 @@
       }
 
       if (info.isSub) {
-        node.tile.layer().setBorderWidth_(2.0);
-        if (cachedColors.cgAccentSubBorder) {
-          try {
-            node.tile.layer().setBorderColor_(cachedColors.cgAccentSubBorder);
-          } catch (_) {}
-        }
         node.subBadge.setBackgroundColor_(cachedColors.accentBadge);
         node.subBadge.setHidden_(false);
       } else {
-        node.tile.layer().setBorderWidth_(1.5);
-        if (cachedColors.cgWhite24) {
-          try {
-            node.tile.layer().setBorderColor_(cachedColors.cgWhite24);
-          } catch (_) {}
-        }
         node.subBadge.setHidden_(true);
       }
     }
 
-    updateDividers(count);
-    if (cachedColors.cgAccentHubBorder) {
-      try {
-        pieHub.layer().setBorderColor_(cachedColors.cgAccentHubBorder);
-      } catch (_) {}
+    if (countChanged) {
+      lastNodeCount = count;
+      updateDividers(count);
+      if (cachedColors.cgAccentHubBorder) {
+        try {
+          pieHub.layer().setBorderColor_(cachedColors.cgAccentHubBorder);
+        } catch (_) {}
+      }
     }
   }
 
@@ -1956,30 +1947,33 @@
       orig(touches, event);
     });
 
-    hook("UIProgressView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
-      if (mode !== "drag" && mode !== "interactive") {
-        orig(touches, event);
-        return;
-      }
-      const now = Date.now();
-      if (now - lastMoveTime < MOVE_THROTTLE_MS) {
-        return;
-      }
-      lastMoveTime = now;
-      let tag = 0;
-      try {
-        tag = Number(self.tag());
-      } catch (_) {}
-      if (tag === TAG_STRIP_TOUCH || tag === TAG_PIE_TOUCH) {
-        try {
-          handleTouchMoved(tag, event);
-        } catch (e) {
-          safeLog("touchesMoved error:", e);
+    if (cachedCfg && cachedCfg.dragPreview && !movedHookInstalled) {
+      movedHookInstalled = true;
+      hook("UIProgressView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
+        if (mode !== "drag" && mode !== "interactive") {
+          orig(touches, event);
+          return;
         }
-        return;
-      }
-      orig(touches, event);
-    });
+        const now = Date.now();
+        if (now - lastMoveTime < MOVE_THROTTLE_MS) {
+          return;
+        }
+        lastMoveTime = now;
+        let tag = 0;
+        try {
+          tag = Number(self.tag());
+        } catch (_) {}
+        if (tag === TAG_STRIP_TOUCH || tag === TAG_PIE_TOUCH) {
+          try {
+            handleTouchMoved(tag, event);
+          } catch (e) {
+            safeLog("touchesMoved error:", e);
+          }
+          return;
+        }
+        orig(touches, event);
+      });
+    }
 
     hook("UIProgressView", "touchesEnded:withEvent:", function (self, orig, touches, event) {
       let tag = 0;
@@ -2078,10 +2072,17 @@
         }
       });
 
-      // Lightweight orientation / display scene watchdog (no layoutSubviews hook).
-      stopWatchdog = every(8, function () {
+      // Ultra-lightweight orientation watchdog: 1 RPC every 30s, zero relayout unless rotated.
+      stopWatchdog = every(30, function () {
         try {
-          refreshOverlay("watchdog");
+          if (!stripWin) {
+            refreshOverlay("watchdog");
+            return;
+          }
+          const nextOrient = getOrientation();
+          if (nextOrient !== currentOrient) {
+            refreshOverlay("watchdog");
+          }
         } catch (_) {}
       });
 
@@ -2095,6 +2096,19 @@
             populatePieSlices(items);
             safeLog("step: pie pre-warmed");
           }
+        } catch (_) {}
+      });
+
+      after(2.8, function () {
+        try {
+          const subKeys = Object.keys(SUB_PIES);
+          for (let i = 0; i < subKeys.length; i++) {
+            const list = SUB_PIES[subKeys[i]].items;
+            for (let j = 0; j < list.length; j++) {
+              resolveAppInfo(list[j]);
+            }
+          }
+          safeLog("step: sub-pie icons cached");
         } catch (_) {}
       });
 

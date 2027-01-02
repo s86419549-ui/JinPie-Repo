@@ -1,7 +1,7 @@
 {
   "id": "com.jinpie.radial",
   "name": "JinPie",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "s86419549-ui",
   "section": "Launcher",
   "description": "AutoHotPie-style radial pie launcher with FloatingButton/WideEdge trigger, tap-to-open + flick hybrid control, ultra-low-RPC caching, 4 nested sub-pies, hover auto-expand, and quick app picker.",
@@ -21,6 +21,12 @@
         "FloatingButton",
         "WideEdge"
       ]
+    },
+    {
+      "key": "dragPreview",
+      "title": "Live drag highlight (uses more CPU)",
+      "kind": "switch",
+      "default": false
     },
     {
       "key": "sliceCount",
