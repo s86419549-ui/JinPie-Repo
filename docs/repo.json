@@ -3,6 +3,16 @@
  "description": "JinPie radial launcher & JinVideo live wallpaper/keyboard video tweaks for iOS 27 JinSB.",
  "packages": [
   {
+   "id": "com.jinbadapple.icons",
+   "name": "JinBadApple",
+   "version": "1.0.0",
+   "author": "s86419549-ui",
+   "description": "Animates real SpringBoard app icons (SBIconView) + snapshot clones into Bad Apple!! (or any .mp4/.mov) silhouettes with on-device AVAssetImageGenerator + CoreGraphics frame analysis, disk caching, BGM audio sync, and spring return-to-grid animation.",
+   "section": "Fun",
+   "file": "packages/com.jinbadapple.icons-1.0.0.json",
+   "sha256": "caa91365615ed73f81875cac35f36dab97ea906143a36fb7e7bf54a5063ed79d"
+  },
+  {
    "id": "com.jinpie.radial",
    "name": "JinPie",
    "version": "1.4.2",

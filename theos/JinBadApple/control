@@ -1,0 +1,9 @@
+Package: com.jinbadapple.icons
+Name: JinBadApple
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Real SBIconView physics silhouette animation engine (Bad Apple!! etc.) with on-device AVAssetImageGenerator + CoreGraphics analysis, cache, CADisplayLink + AVAudioPlayer sync, and spring return-to-grid.
+Maintainer: s86419549-ui
+Author: s86419549-ui
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)

@@ -1,0 +1,107 @@
+{
+  "id": "com.jinbadapple.icons",
+  "name": "JinBadApple",
+  "version": "1.0.0",
+  "author": "s86419549-ui",
+  "section": "Fun",
+  "description": "Animates real SpringBoard app icons (SBIconView) + snapshot clones into Bad Apple!! (or any .mp4/.mov) silhouettes with on-device AVAssetImageGenerator + CoreGraphics frame analysis, disk caching, BGM audio sync, and spring return-to-grid animation.",
+  "prefs": [
+    {
+      "key": "enabled",
+      "title": "Enable JinBadApple",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "playToggle",
+      "title": "▶ Play / Stop Silhouette Show",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "pickVideo",
+      "title": "Pick video from Photos (PHPicker)",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "videoFile",
+      "title": "Video file (filename / path)",
+      "kind": "text",
+      "default": "badapple.mp4"
+    },
+    {
+      "key": "iconCount",
+      "title": "Target icon count (clones added if needed)",
+      "kind": "slider",
+      "default": 96,
+      "min": 32,
+      "max": 180,
+      "step": 8
+    },
+    {
+      "key": "iconScale",
+      "title": "Silhouette icon scale",
+      "kind": "slider",
+      "default": 0.42,
+      "min": 0.2,
+      "max": 0.85,
+      "step": 0.02
+    },
+    {
+      "key": "analysisFps",
+      "title": "Analysis FPS (lower = faster parse)",
+      "kind": "slider",
+      "default": 12,
+      "min": 6,
+      "max": 24,
+      "step": 2
+    },
+    {
+      "key": "threshold",
+      "title": "Black/White luma threshold",
+      "kind": "slider",
+      "default": 128,
+      "min": 32,
+      "max": 224,
+      "step": 8
+    },
+    {
+      "key": "invertSilhouette",
+      "title": "Track WHITE pixels (OFF = track BLACK)",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "enableRotation",
+      "title": "Dynamic spin on moving icons",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "audioEnabled",
+      "title": "Play BGM audio in sync",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "audioVolume",
+      "title": "BGM volume",
+      "kind": "slider",
+      "default": 0.85,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05
+    },
+    {
+      "key": "clearCache",
+      "title": "Re-analyze video (clear cached frames)",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "1) Toggle 'Pick video from Photos (PHPicker)' OR place badapple.mp4 in Files -> On My iPhone -> jinsb -> JinBadApple/. 2) Return to Home Screen and toggle 'Play / Stop Silhouette Show' ON. First run analyzes frames on-device and caches them for instant replay!"
+    }
+  ]
+}
