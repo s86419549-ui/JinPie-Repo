@@ -16,12 +16,12 @@
   {
    "id": "com.jinvideo.motion",
    "name": "JinVideo",
-   "version": "1.1.0",
+   "version": "1.2.0",
    "author": "s86419549-ui",
-   "description": "Ultra-smooth hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (zero-flash preloaded switching between Emoji, Japanese Romaji, and English(Japan)).",
+   "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with built-in PHPickerViewController video picker.",
    "section": "Customization",
-   "file": "packages/com.jinvideo.motion-1.1.0.json",
-   "sha256": "662c957a86a390bedb5eddf7082675d512cdd24af2e797799a547dbe3e0b6488"
+   "file": "packages/com.jinvideo.motion-1.2.0.json",
+   "sha256": "96013c4ca66955bc38a28a139f633b1556f866825658d3f44268edf942b28008"
   }
  ],
  "icon": "icon.png"

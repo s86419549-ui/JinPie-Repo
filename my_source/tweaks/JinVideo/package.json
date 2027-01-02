@@ -1,16 +1,30 @@
 {
   "id": "com.jinvideo.motion",
   "name": "JinVideo",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "s86419549-ui",
   "section": "Customization",
-  "description": "Ultra-smooth hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (zero-flash preloaded switching between Emoji, Japanese Romaji, and English(Japan)).",
+  "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with built-in PHPickerViewController video picker.",
   "prefs": [
     {
       "key": "enabled",
       "title": "Enable JinVideo",
       "kind": "switch",
       "default": true
+    },
+    {
+      "key": "pickVideoFor",
+      "title": "Pick video from Photos (PHPicker)",
+      "kind": "choice",
+      "default": "Off",
+      "options": [
+        "Off",
+        "Home Screen",
+        "Lock Screen",
+        "Keyboard: 日本語ローマ字",
+        "Keyboard: English(Japan)",
+        "Keyboard: 絵文字"
+      ]
     },
     {
       "key": "videoFit",
@@ -153,7 +167,7 @@
     },
     {
       "kind": "note",
-      "title": "Put .mp4/.mov files in Files app -> On My iPhone -> jinsb -> JinVideo/ (folder is auto-created): home.mp4, lock.mp4, romaji.mp4, english.mp4, emoji.mp4. Full paths (/var/mobile/...) and direct https:// video URLs also work."
+      "title": "Select a target in 'Pick video from Photos (PHPicker)' to open the native iOS Photos video picker directly, or place .mp4/.mov/.m4v files in Files app -> On My iPhone -> jinsb -> JinVideo/ (home, lock, romaji, english, emoji)."
     }
   ]
 }
