@@ -1,18 +1,17 @@
-// JinVideo v1.2.0 - Hardware-Looping Live Video Wallpapers & Keyboard Videos with Audio for iOS 27 JinSB.
-// Features & Fixes in v1.2.0:
-//   - Built-in native iOS PHPickerViewController (PhotosUI.framework) triggered from 'Pick video from Photos (PHPicker)'
-//     setting for any of the 5 slots (Home, Lock, KB Romaji, KB English(Japan), KB Emoji).
-//   - Explicitly loads AVFoundation / AVFCore / AVFAudio / CoreMedia / Photos / PhotosUI via NSBundle inside SpringBoard.
-//   - Fixes AVQueuePlayer + AVPlayerLooper init (empty AVQueuePlayer.alloc().init() + fresh templateItem,
-//     with automatic AVPlayer.playerWithURL_ + periodic loop-seek fallback if AVPlayerLooper is unavailable).
-//   - Case-insensitive & extension-flexible video discovery (.mp4 / .mov / .m4v / .MOV) in Documents/JinVideo/
-//     and /var/mobile/Media/JinVideo/, plus single-video fallback if user dropped an unrenamed video.
-//   - Expanded wallpaper host search + concise one-time diagnostic logs.
+// JinVideo v1.3.0 - Hardware-Looping Live Video Wallpapers & Keyboard Videos with Audio for iOS 27 JinSB.
+// Features in v1.3.0:
+//   - Per-slot native iOS PHPickerViewController (PhotosUI.framework) triggered directly from JinSB Settings
+//     switches (Home Screen, Lock Screen, KB Romaji, KB English(Japan), KB Emoji), presented directly as
+//     rootViewController on a top-level UIWindow so it appears reliably right over JinSB Settings.
+//   - Automatic UIImagePickerController (public.movie) fallback if PHPickerViewController is unavailable.
+//   - Explicit NSBundle loading of AVFoundation / AVFCore / AVFAudio / CoreMedia / Photos / PhotosUI.
+//   - Empty AVQueuePlayer.alloc().init() + AVPlayerLooper (+ AVPlayer manual-loop fallback).
+//   - Case-insensitive & extension-flexible video discovery (.mp4 / .mov / .m4v / .MOV).
 
 (function () {
   "use strict";
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
   const TAG_HOME_VIEW = 4970101;
   const TAG_LOCK_VIEW = 4970102;
   const TAG_KB_WIN = 4970103;
@@ -21,13 +20,13 @@
   const WIN_LEVEL_PICKER = 10000050.0;
   const VIDEO_EXT_RE = /\.(mp4|mov|m4v|qt)$/i;
 
-  const PICK_TARGET_STEMS = {
-    "Home Screen": "home",
-    "Lock Screen": "lock",
-    "Keyboard: 日本語ローマ字": "romaji",
-    "Keyboard: English(Japan)": "english",
-    "Keyboard: 絵文字": "emoji"
-  };
+  const PICK_SWITCHES = [
+    { key: "homePick", stem: "home", label: "Home Screen" },
+    { key: "lockPick", stem: "lock", label: "Lock Screen" },
+    { key: "kbRomajiPick", stem: "romaji", label: "Keyboard: 日本語ローマ字" },
+    { key: "kbEnglishPick", stem: "english", label: "Keyboard: English(Japan)" },
+    { key: "kbEmojiPick", stem: "emoji", label: "Keyboard: 絵文字" }
+  ];
 
   // Cached ObjC classes & singletons.
   const C = {};
@@ -170,7 +169,7 @@
   let loggedDirSnapshot = "";
   let loggedMissingMap = {};
   let loggedStartupDiag = false;
-  let lastPickPrefValue = "Off";
+  const lastPickSwitchStates = {};
 
   function reloadConfig() {
     const fitRaw = String(getPref("videoFit", "Fill")).trim();
@@ -180,7 +179,6 @@
 
     cfg = {
       enabled: isActive && parseBool(getPref("enabled", true), true),
-      pickVideoFor: String(getPref("pickVideoFor", "Off")).trim(),
       videoGravity: gravity,
       playbackRate: parseNum(getPref("playbackRate", 1.0), 1.0, 0.5, 2.0),
       respectSilentSwitch: parseBool(getPref("respectSilentSwitch", false), false),
@@ -202,6 +200,13 @@
       kbOpacity: parseNum(getPref("kbOpacity", 0.38), 0.38, 0.15, 0.85)
     };
     return cfg;
+  }
+
+  function snapshotPickSwitches() {
+    for (let i = 0; i < PICK_SWITCHES.length; i++) {
+      const k = PICK_SWITCHES[i].key;
+      lastPickSwitchStates[k] = parseBool(getPref(k, false), false);
+    }
   }
 
   function discoverJinsbVideoDir() {
@@ -250,22 +255,6 @@
             null,
             null
           );
-          const readmePath = cachedJinsbVideoDir + "/README.txt";
-          if (!fm.fileExistsAtPath_(readmePath)) {
-            const msg =
-              "JinVideo Folder\n" +
-              "Use 'Pick video from Photos (PHPicker)' in JinVideo settings, or place files here:\n" +
-              "- home.mp4 / home.mov\n" +
-              "- lock.mp4 / lock.mov\n" +
-              "- romaji.mp4 / romaji.mov\n" +
-              "- english.mp4 / english.mov\n" +
-              "- emoji.mp4 / emoji.mov\n";
-            const NSString = getCls("NSString");
-            if (NSString) {
-              const ns = NSString.stringWithString_(msg);
-              if (ns) ns.writeToFile_atomically_encoding_error_(readmePath, true, 4, null);
-            }
-          }
         }
       } catch (_) {}
     }
@@ -347,7 +336,6 @@
 
     const fm = getFM();
 
-    // 1. Absolute path
     if (raw.indexOf("/") === 0) {
       try {
         if (!fm || fm.fileExistsAtPath_(raw)) {
@@ -357,7 +345,6 @@
       return null;
     }
 
-    // 2. Exact match in primary / fallback dirs
     const dirs = listSearchDirs();
     for (let i = 0; i < dirs.length; i++) {
       const p = dirs[i] + "/" + raw;
@@ -368,7 +355,6 @@
       } catch (_) {}
     }
 
-    // 3. Smart case-insensitive & extension-flexible match (.MOV / .mov / .MP4 / .m4v)
     const entries = scanVideoDirs(false);
     const rawLower = raw.toLowerCase();
     const rawStem = rawLower.replace(VIDEO_EXT_RE, "");
@@ -384,7 +370,6 @@
       }
     }
 
-    // 4. Explicit DCIM filename
     const dcimPath = "/var/mobile/Media/DCIM/100APPLE/" + raw;
     try {
       if (fm && fm.fileExistsAtPath_(dcimPath)) {
@@ -392,7 +377,6 @@
       }
     } catch (_) {}
 
-    // 5. Friendly single-video fallback if user dropped an unrenamed video into JinVideo/
     if (slotName === "Home" && rawStem === "home") {
       const videos = entries.filter(function (e) { return e.isVideo; });
       const hasAnyNamed = videos.some(function (e) {
@@ -412,11 +396,10 @@
   }
 
   // =========================================================================
-  // 2. Native iOS PHPickerViewController (PhotosUI) Video Picker
+  // 2. Native iOS PHPickerViewController (+ UIImagePickerController Fallback)
   // =========================================================================
 
   let pickerWin = null;
-  let pickerRootVC = null;
   let pickerDelegate = null;
   let pickerDelegateCls = null;
   let pickerActiveStem = null;
@@ -437,7 +420,6 @@
     const ext = m ? ("." + m[1].toLowerCase()) : ".mov";
     const destPath = dir + "/" + stem + ext;
 
-    // Remove previous variants for this stem (e.g. home.mp4, home.mov, home.m4v) so the newly picked file wins.
     const oldExts = [".mp4", ".mov", ".m4v", ".qt", ".MP4", ".MOV", ".M4V"];
     for (let i = 0; i < oldExts.length; i++) {
       const oldP = dir + "/" + stem + oldExts[i];
@@ -449,10 +431,9 @@
     try {
       const ok = !!fm.copyItemAtPath_toPath_error_(srcPath, destPath, null);
       if (ok) {
-        safeLog("PHPicker saved:", stem, "->", destPath);
+        safeLog("PhotosPicker saved:", stem, "->", destPath);
         cachedDirEntries = null;
         loggedMissingMap = {};
-        // Force reload of matching slot(s).
         if (stem === "home") destroySlotPlayer(homeSlot);
         else if (stem === "lock") destroySlotPlayer(lockSlot);
         else if (stem === "romaji") destroySlotPlayer(kbSlots.Romaji);
@@ -461,20 +442,21 @@
         after(0.15, tick);
         return true;
       }
-      safeLog("PHPicker copy failed:", srcPath, "->", destPath);
+      safeLog("PhotosPicker copy failed:", srcPath, "->", destPath);
     } catch (e) {
-      safeLog("PHPicker copy error:", e);
+      safeLog("PhotosPicker copy error:", e);
     }
     return false;
   }
 
   function closePickerWindow() {
     pickerOpen = false;
-    after(0.35, function () {
+    after(0.15, function () {
       try {
         if (pickerWin) {
           pickerWin.setHidden_(true);
           pickerWin.setUserInteractionEnabled_(false);
+          try { pickerWin.setRootViewController_(null); } catch (_) {}
         }
       } catch (_) {}
     });
@@ -572,14 +554,9 @@
     }
   }
 
-  function handlePickerDidFinish(self, orig, picker, results) {
+  function handlePHPickerDidFinish(self, orig, picker, results) {
     const stem = pickerActiveStem;
     pickerActiveStem = null;
-    try {
-      if (picker && picker.dismissViewControllerAnimated_completion_) {
-        picker.dismissViewControllerAnimated_completion_(true, null);
-      }
-    } catch (_) {}
     closePickerWindow();
 
     try {
@@ -591,9 +568,7 @@
       const res = results.objectAtIndex_ ? results.objectAtIndex_(0) : results[0];
       if (!res) return;
 
-      // 1. Main-thread safe PHAssetResource privateFileURL copy (instant, zero background-thread JSC risk).
       if (tryCopyViaPHAsset(res, stem)) return;
-      // 2. Fallback: NSItemProvider.loadFileRepresentationForTypeIdentifier_completionHandler_
       if (tryCopyViaItemProvider(res, stem)) return;
 
       safeLog("PHPicker could not extract video URL for", stem);
@@ -602,37 +577,57 @@
     }
   }
 
+  function handleUIImagePickerDidFinish(self, orig, picker, info) {
+    const stem = pickerActiveStem;
+    pickerActiveStem = null;
+    closePickerWindow();
+    try {
+      if (!stem || !info) return;
+      const url = info.objectForKey_("UIImagePickerControllerMediaURL");
+      const p = url && url.path ? String(url.path()) : "";
+      if (p && p.indexOf("/") === 0) {
+        installPickedVideoFile(p, stem);
+      } else {
+        safeLog("UIImagePicker: no media URL");
+      }
+    } catch (e) {
+      safeLog("UIImagePicker finish error:", e);
+    }
+  }
+
+  function handleUIImagePickerDidCancel(self, orig, picker) {
+    pickerActiveStem = null;
+    closePickerWindow();
+    safeLog("UIImagePicker cancelled");
+  }
+
+  function ensurePickerDelegate() {
+    if (pickerDelegate) return pickerDelegate;
+    if (typeof newClass !== "function") return null;
+    if (!pickerDelegateCls) {
+      pickerDelegateCls = newClass("JinVideoPhotosPickerDelegate", "NSObject", {
+        "picker:didFinishPicking:": ["v@:@@", handlePHPickerDidFinish],
+        "imagePickerController:didFinishPickingMediaWithInfo:": ["v@:@@", handleUIImagePickerDidFinish],
+        "imagePickerControllerDidCancel:": ["v@:@", handleUIImagePickerDidCancel]
+      });
+    }
+    if (pickerDelegateCls) {
+      pickerDelegate = pickerDelegateCls.alloc().init();
+    }
+    return pickerDelegate;
+  }
+
   function openPhotosPickerForStem(stem, label) {
     if (pickerOpen) return;
-    if (!ensurePhotosFrameworksLoaded()) {
-      safeLog("PHPickerViewController unavailable on this device");
+    const delegate = ensurePickerDelegate();
+    if (!delegate) {
+      safeLog("PhotosPicker: delegate creation unavailable");
       return;
     }
-    try {
-      const PHPickerConfiguration = getCls("PHPickerConfiguration");
-      const PHPickerFilter = getCls("PHPickerFilter");
-      const PHPickerViewController = getCls("PHPickerViewController");
-      const PHPhotoLibrary = getCls("PHPhotoLibrary");
-      const UIWindow = getCls("UIWindow");
-      const UIViewController = getCls("UIViewController");
-      if (!PHPickerConfiguration || !PHPickerViewController || !UIWindow || !UIViewController) {
-        safeLog("PHPicker classes missing");
-        return;
-      }
 
-      if (!pickerDelegateCls) {
-        if (typeof newClass !== "function") {
-          safeLog("PHPicker requires newClass support");
-          return;
-        }
-        pickerDelegateCls = newClass("JinVideoPHPickerDelegate", "NSObject", {
-          "picker:didFinishPicking:": ["v@:@@", handlePickerDidFinish]
-        });
-      }
-      if (!pickerDelegate && pickerDelegateCls) {
-        pickerDelegate = pickerDelegateCls.alloc().init();
-      }
-      if (!pickerDelegate) return;
+    try {
+      const UIWindow = getCls("UIWindow");
+      if (!UIWindow) return;
 
       const scene = currentScene || findActiveScene();
       const b = getScreenBounds(scene);
@@ -643,55 +638,80 @@
         pickerWin.setTag_(TAG_PICKER_WIN);
         pickerWin.setWindowLevel_(WIN_LEVEL_PICKER);
         pickerWin.setBackgroundColor_(getCls("UIColor").clearColor());
-        pickerRootVC = UIViewController.alloc().init();
-        pickerWin.setRootViewController_(pickerRootVC);
         whenGone(pickerWin, "setHidden:", 1);
       }
+      pickerWin.setFrame_(b);
 
-      let pcfg = null;
-      try {
-        if (PHPhotoLibrary && PHPhotoLibrary.sharedPhotoLibrary) {
-          pcfg = PHPickerConfiguration.alloc().initWithPhotoLibrary_(PHPhotoLibrary.sharedPhotoLibrary());
-        }
-      } catch (_) {}
-      if (!pcfg) pcfg = PHPickerConfiguration.alloc().init();
-      if (!pcfg) return;
+      let pickerVC = null;
+      let kindUsed = "PHPickerViewController";
 
-      try { pcfg.setSelectionLimit_(1); } catch (_) {}
-      try {
-        if (PHPickerFilter && PHPickerFilter.videosFilter) {
-          pcfg.setFilter_(PHPickerFilter.videosFilter());
+      if (ensurePhotosFrameworksLoaded()) {
+        try {
+          const PHPickerConfiguration = getCls("PHPickerConfiguration");
+          const PHPickerFilter = getCls("PHPickerFilter");
+          const PHPickerViewController = getCls("PHPickerViewController");
+          const PHPhotoLibrary = getCls("PHPhotoLibrary");
+          if (PHPickerConfiguration && PHPickerViewController) {
+            let pcfg = null;
+            try {
+              if (PHPhotoLibrary && PHPhotoLibrary.sharedPhotoLibrary) {
+                pcfg = PHPickerConfiguration.alloc().initWithPhotoLibrary_(PHPhotoLibrary.sharedPhotoLibrary());
+              }
+            } catch (_) {}
+            if (!pcfg) pcfg = PHPickerConfiguration.alloc().init();
+            if (pcfg) {
+              try { pcfg.setSelectionLimit_(1); } catch (_) {}
+              try {
+                if (PHPickerFilter && PHPickerFilter.videosFilter) {
+                  pcfg.setFilter_(PHPickerFilter.videosFilter());
+                }
+              } catch (_) {}
+              try {
+                if (pcfg.setPreferredAssetRepresentationMode_) {
+                  pcfg.setPreferredAssetRepresentationMode_(1);
+                }
+              } catch (_) {}
+              const php = PHPickerViewController.alloc().initWithConfiguration_(pcfg);
+              if (php) {
+                php.setDelegate_(delegate);
+                pickerVC = php;
+              }
+            }
+          }
+        } catch (e) {
+          safeLog("PHPicker init fallback to UIImagePicker:", e);
         }
-      } catch (_) {}
-      try {
-        if (pcfg.setPreferredAssetRepresentationMode_) {
-          pcfg.setPreferredAssetRepresentationMode_(1); // Current (no slow transcode)
-        }
-      } catch (_) {}
+      }
 
-      const picker = PHPickerViewController.alloc().initWithConfiguration_(pcfg);
-      if (!picker) return;
-      picker.setDelegate_(pickerDelegate);
+      if (!pickerVC) {
+        const UIImagePickerController = getCls("UIImagePickerController");
+        const NSArray = getCls("NSArray");
+        if (UIImagePickerController && NSArray) {
+          const ip = UIImagePickerController.alloc().init();
+          ip.setSourceType_(0); // PhotoLibrary
+          ip.setMediaTypes_(NSArray.arrayWithObject_("public.movie"));
+          ip.setDelegate_(delegate);
+          pickerVC = ip;
+          kindUsed = "UIImagePickerController";
+        }
+      }
+
+      if (!pickerVC) {
+        safeLog("PhotosPicker: no picker controller available");
+        return;
+      }
 
       pickerActiveStem = stem;
       pickerOpen = true;
+      // Set picker directly as rootViewController so it displays reliably over JinSB Settings
+      // without UIKit modal-presentation restrictions on SpringBoard windows.
+      pickerWin.setRootViewController_(pickerVC);
       pickerWin.setUserInteractionEnabled_(true);
       pickerWin.setHidden_(false);
       try { pickerWin.makeKeyAndVisible(); } catch (_) {}
-
-      safeLog("opening PHPickerViewController for:", label, "(" + stem + ")");
-      after(0.1, function () {
-        try {
-          if (pickerRootVC) {
-            pickerRootVC.presentViewController_animated_completion_(picker, true, null);
-          }
-        } catch (e) {
-          safeLog("PHPicker present error:", e);
-          closePickerWindow();
-        }
-      });
+      safeLog("opened", kindUsed, "for:", label, "(" + stem + ")");
     } catch (e) {
-      safeLog("PHPicker open error:", e);
+      safeLog("PhotosPicker open error:", e);
       closePickerWindow();
     }
   }
@@ -711,7 +731,6 @@
       const AVAudioSession = getCls("AVAudioSession");
       const s = AVAudioSession ? AVAudioSession.sharedInstance() : null;
       if (s) {
-        // Option 1 = AVAudioSessionCategoryOptionMixWithOthers (never kills background music).
         s.setCategory_withOptions_error_(targetCat, 1, null);
         s.setActive_error_(true, null);
       }
@@ -744,15 +763,9 @@
   }
 
   function destroySlotPlayer(slot) {
-    try {
-      if (slot.player) slot.player.pause();
-    } catch (_) {}
-    try {
-      if (slot.looper && slot.looper.disableLooping) slot.looper.disableLooping();
-    } catch (_) {}
-    try {
-      if (slot.layer) slot.layer.removeFromSuperlayer();
-    } catch (_) {}
+    try { if (slot.player) slot.player.pause(); } catch (_) {}
+    try { if (slot.looper && slot.looper.disableLooping) slot.looper.disableLooping(); } catch (_) {}
+    try { if (slot.layer) slot.layer.removeFromSuperlayer(); } catch (_) {}
     slot.player = null;
     slot.looper = null;
     slot.layer = null;
@@ -810,8 +823,6 @@
       let looper = null;
       let usesManualLoop = false;
 
-      // Correct Apple AVPlayerLooper pattern:
-      // Empty AVQueuePlayer.alloc().init() + fresh template AVPlayerItem.
       if (AVQueuePlayer && AVPlayerLooper && AVPlayerItem) {
         try {
           const qp = AVQueuePlayer.alloc().init();
@@ -838,9 +849,7 @@
       }
       if (!player) return false;
 
-      try {
-        player.setActionAtItemEnd_(usesManualLoop ? 2 : 0);
-      } catch (_) {}
+      try { player.setActionAtItemEnd_(usesManualLoop ? 2 : 0); } catch (_) {}
       try {
         if (player.setPreventsDisplaySleepDuringVideoPlayback_) {
           player.setPreventsDisplaySleepDuringVideoPlayback_(false);
@@ -851,13 +860,9 @@
       if (!layer) return false;
       layer.setVideoGravity_(cfg.videoGravity);
       layer.setFrame_(bounds);
-      if (startHidden) {
-        layer.setHidden_(true);
-      }
+      if (startHidden) layer.setHidden_(true);
 
-      if (host) {
-        host.layer().addSublayer_(layer);
-      }
+      if (host) host.layer().addSublayer_(layer);
 
       slot.urlKey = resolved.key;
       slot.player = player;
@@ -884,9 +889,7 @@
     const hide = !visible;
     if (slot.layerHidden !== hide) {
       slot.layerHidden = hide;
-      try {
-        slot.layer.setHidden_(hide);
-      } catch (_) {}
+      try { slot.layer.setHidden_(hide); } catch (_) {}
     }
   }
 
@@ -908,11 +911,8 @@
         slot.isPlaying = true;
         slot.lastRate = targetRate;
         try {
-          if (Math.abs(targetRate - 1.0) > 0.01) {
-            slot.player.setRate_(targetRate);
-          } else {
-            slot.player.play();
-          }
+          if (Math.abs(targetRate - 1.0) > 0.01) slot.player.setRate_(targetRate);
+          else slot.player.play();
         } catch (_) {}
       } else if (Math.abs(slot.lastRate - targetRate) > 0.01) {
         slot.lastRate = targetRate;
@@ -1017,23 +1017,12 @@
     let H = sh;
     let x = dx;
     let y = dy;
-    if (o === 2) {
-      x = -dx;
-      y = -dy;
-    } else if (o === 3) {
-      x = -dy;
-      y = dx;
-    } else if (o === 4) {
-      x = dy;
-      y = -dx;
-    }
+    if (o === 2) { x = -dx; y = -dy; }
+    else if (o === 3) { x = -dy; y = dx; }
+    else if (o === 4) { x = dy; y = -dx; }
     if (o >= 3) {
-      const tw = w;
-      w = h;
-      h = tw;
-      const tW = W;
-      W = H;
-      H = tW;
+      const tw = w; w = h; h = tw;
+      const tW = W; W = H; H = tW;
     }
     return [W / 2 + x - w / 2, H / 2 + y - h / 2, w, h];
   }
@@ -1160,9 +1149,7 @@
   }
 
   function detectActiveKeyboardMode() {
-    if (cfg && cfg.kbMode && cfg.kbMode !== "Auto") {
-      return cfg.kbMode;
-    }
+    if (cfg && cfg.kbMode && cfg.kbMode !== "Auto") return cfg.kbMode;
 
     try {
       const Ctrl = getCls("UIKeyboardInputModeController");
@@ -1214,12 +1201,8 @@
   function ensureWallpaperHost(slot, viewClassNames, bounds) {
     if (slot.attachedParent && slot.hostView) {
       try {
-        if (slot.attachedParent.window && slot.attachedParent.window()) {
-          return true;
-        }
-        if (slot.attachedParent.isHidden && !slot.attachedParent.isHidden()) {
-          return true;
-        }
+        if (slot.attachedParent.window && slot.attachedParent.window()) return true;
+        if (slot.attachedParent.isHidden && !slot.attachedParent.isHidden()) return true;
       } catch (_) {}
       slot.attachedParent = null;
     }
@@ -1547,14 +1530,14 @@
     });
   }
 
-  function checkPickerTrigger() {
-    if (!cfg) return;
-    const val = cfg.pickVideoFor || "Off";
-    if (val !== lastPickPrefValue) {
-      lastPickPrefValue = val;
-      const stem = PICK_TARGET_STEMS[val];
-      if (stem) {
-        openPhotosPickerForStem(stem, val);
+  function checkPickerTriggers() {
+    for (let i = 0; i < PICK_SWITCHES.length; i++) {
+      const item = PICK_SWITCHES[i];
+      const cur = parseBool(getPref(item.key, false), false);
+      if (cur !== lastPickSwitchStates[item.key]) {
+        lastPickSwitchStates[item.key] = cur;
+        openPhotosPickerForStem(item.stem, item.label);
+        return;
       }
     }
   }
@@ -1565,7 +1548,7 @@
       const avOk = ensureAVFrameworksLoaded();
       safeLog("AVFoundation loaded:", avOk);
       reloadConfig();
-      lastPickPrefValue = cfg.pickVideoFor || "Off";
+      snapshotPickSwitches();
       const dir = discoverJinsbVideoDir();
       if (dir) safeLog("video folder:", dir);
       scanVideoDirs(true);
@@ -1577,7 +1560,7 @@
           loggedMissingMap = {};
           lastKbRectKey = "";
           cachedKbRect = null;
-          checkPickerTrigger();
+          checkPickerTriggers();
           tick();
         } catch (e) {
           safeLog("onPrefs error:", e);

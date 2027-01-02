@@ -1,30 +1,16 @@
 {
   "id": "com.jinvideo.motion",
   "name": "JinVideo",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "s86419549-ui",
   "section": "Customization",
-  "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with built-in PHPickerViewController video picker.",
+  "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with per-slot native PHPickerViewController video selection directly from JinSB Settings.",
   "prefs": [
     {
       "key": "enabled",
       "title": "Enable JinVideo",
       "kind": "switch",
       "default": true
-    },
-    {
-      "key": "pickVideoFor",
-      "title": "Pick video from Photos (PHPicker)",
-      "kind": "choice",
-      "default": "Off",
-      "options": [
-        "Off",
-        "Home Screen",
-        "Lock Screen",
-        "Keyboard: 日本語ローマ字",
-        "Keyboard: English(Japan)",
-        "Keyboard: 絵文字"
-      ]
     },
     {
       "key": "videoFit",
@@ -58,6 +44,12 @@
       "default": true
     },
     {
+      "key": "homePick",
+      "title": "Pick Home Screen video (Photos)",
+      "kind": "switch",
+      "default": false
+    },
+    {
       "key": "homeVideo",
       "title": "Home Screen video (filename / path / URL)",
       "kind": "text",
@@ -83,6 +75,12 @@
       "title": "Lock Screen video wallpaper",
       "kind": "switch",
       "default": true
+    },
+    {
+      "key": "lockPick",
+      "title": "Pick Lock Screen video (Photos)",
+      "kind": "switch",
+      "default": false
     },
     {
       "key": "lockVideo",
@@ -124,16 +122,34 @@
       ]
     },
     {
+      "key": "kbRomajiPick",
+      "title": "Pick 日本語ローマ字 video (Photos)",
+      "kind": "switch",
+      "default": false
+    },
+    {
       "key": "kbRomajiVideo",
       "title": "Keyboard video: 日本語ローマ字",
       "kind": "text",
       "default": "romaji.mp4"
     },
     {
+      "key": "kbEnglishPick",
+      "title": "Pick English(Japan) video (Photos)",
+      "kind": "switch",
+      "default": false
+    },
+    {
       "key": "kbEnglishVideo",
       "title": "Keyboard video: English(Japan)",
       "kind": "text",
       "default": "english.mp4"
+    },
+    {
+      "key": "kbEmojiPick",
+      "title": "Pick 絵文字 video (Photos)",
+      "kind": "switch",
+      "default": false
     },
     {
       "key": "kbEmojiVideo",
@@ -167,7 +183,7 @@
     },
     {
       "kind": "note",
-      "title": "Select a target in 'Pick video from Photos (PHPicker)' to open the native iOS Photos video picker directly, or place .mp4/.mov/.m4v files in Files app -> On My iPhone -> jinsb -> JinVideo/ (home, lock, romaji, english, emoji)."
+      "title": "Toggle any 'Pick ... video (Photos)' switch (ON or OFF) to open the native iOS PHPickerViewController right over JinSB Settings and select a video from your Photos app. Selected videos are automatically saved to Files -> On My iPhone -> jinsb -> JinVideo/ and applied immediately."
     }
   ]
 }

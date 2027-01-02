@@ -16,12 +16,12 @@
   {
    "id": "com.jinvideo.motion",
    "name": "JinVideo",
-   "version": "1.2.0",
+   "version": "1.3.0",
    "author": "s86419549-ui",
-   "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with built-in PHPickerViewController video picker.",
+   "description": "Hardware-looping videos with audio for Home Screen, Lock Screen (independent), and iOS Keyboard (Emoji / Japanese Romaji / English(Japan)), with per-slot native PHPickerViewController video selection directly from JinSB Settings.",
    "section": "Customization",
-   "file": "packages/com.jinvideo.motion-1.2.0.json",
-   "sha256": "96013c4ca66955bc38a28a139f633b1556f866825658d3f44268edf942b28008"
+   "file": "packages/com.jinvideo.motion-1.3.0.json",
+   "sha256": "92962de777fd1a357904cc236da47a7cb6e74c5696125d824a07c8a2a3d69272"
   }
  ],
  "icon": "icon.png"
