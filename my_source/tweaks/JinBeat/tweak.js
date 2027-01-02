@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const TAG_EDGE_WIN = 4990101;
   const TAG_HUD_WIN = 4990102;
   const WIN_LEVEL_EDGE = 10000015.0;
@@ -110,6 +110,17 @@
     try { return uic ? uic.CGColor() : null; } catch (_) { return null; }
   }
 
+  function dictGet(dict, key) {
+    if (!dict) return null;
+    try {
+      if (typeof dict.objectForKey_ === "function") return dict.objectForKey_(key);
+    } catch (_) {}
+    try {
+      if (key in dict) return dict[key];
+    } catch (_) {}
+    return null;
+  }
+
   function getPtrKey(obj) {
     if (!obj) return "";
     if (obj.__h !== undefined) return String(obj.__h);
@@ -148,6 +159,7 @@
       presetName: presetName,
       preset: preset,
       audioSource: String(getPref("audioSource", "Auto (MediaRemote)")),
+      idleAmbient: parseBool(getPref("idleAmbient", true), true),
       targetFps: parseNum(getPref("targetFps", "60"), 60, 30, 120),
       masterIntensity: parseNum(getPref("masterIntensity", 0.75), 0.75, 0.15, 1.5),
       zSandwichEnabled: parseBool(getPref("zSandwichEnabled", true), true),
@@ -295,8 +307,8 @@
         const AVAudioSession = getCls("AVAudioSession");
         const AVAudioRecorder = getCls("AVAudioRecorder");
         const NSURL = getCls("NSURL");
-        const NSDictionary = getCls("NSDictionary");
-        if (!AVAudioSession || !AVAudioRecorder || !NSURL || !NSDictionary) return;
+        const NSMutableDictionary = getCls("NSMutableDictionary");
+        if (!AVAudioSession || !AVAudioRecorder || !NSURL || !NSMutableDictionary) return;
         const sess = AVAudioSession.sharedInstance();
         try {
           // PlayAndRecord + MixWithOthers so we never interrupt music playback
@@ -304,12 +316,10 @@
           sess.setActive_error_(true, null);
         } catch (_) {}
         const url = NSURL.fileURLWithPath_("/dev/null");
-        const settings = NSDictionary.dictionaryWithObjectsAndKeys_(
-          1819304813, "AVFormatIDKey", // kAudioFormatAppleLossless / LinearPCM safe fallback
-          44100.0, "AVSampleRateKey",
-          2, "AVNumberOfChannelsKey",
-          null
-        );
+        const settings = NSMutableDictionary.dictionary();
+        settings.setObject_forKey_(1819304813, "AVFormatIDKey");
+        settings.setObject_forKey_(44100.0, "AVSampleRateKey");
+        settings.setObject_forKey_(2, "AVNumberOfChannelsKey");
         micRecorder = AVAudioRecorder.alloc().initWithURL_settings_error_(url, settings, null);
         if (micRecorder) {
           micRecorder.setMeteringEnabled_(true);
@@ -350,20 +360,17 @@
       }
 
       try {
+        let isPlaying = false;
+        let info = null;
         const SBMediaController = getCls("SBMediaController");
         const mc = SBMediaController ? SBMediaController.sharedInstance() : null;
         if (mc) {
-          let isPlaying = false;
-          try { isPlaying = !!mc.isPlaying(); } catch (_) {}
+          try { if (mc.isPlaying && mc.isPlaying()) isPlaying = true; } catch (_) {}
           if (!isPlaying) {
             try {
-              const AVAudioSession = getCls("AVAudioSession");
-              if (AVAudioSession && AVAudioSession.sharedInstance().isOtherAudioPlaying()) {
-                isPlaying = true;
-              }
+              if (mc.hasTrack && mc.hasTrack() && mc.isPaused && !mc.isPaused()) isPlaying = true;
             } catch (_) {}
           }
-          env.playing = isPlaying;
 
           let bid = "";
           try {
@@ -373,22 +380,49 @@
           env.bundleId = bid;
 
           try {
-            const info = mc._nowPlayingInfo ? mc._nowPlayingInfo() : (mc.nowPlayingInfo ? mc.nowPlayingInfo() : null);
-            if (info && info.objectForKey_) {
-              const t = info.objectForKey_("kMRMediaRemoteNowPlayingInfoTitle");
-              const a = info.objectForKey_("kMRMediaRemoteNowPlayingInfoArtist");
-              const art = info.objectForKey_("kMRMediaRemoteNowPlayingInfoArtworkData");
-              env.title = t ? String(t) : "";
-              env.artist = a ? String(a) : "";
-              env.artworkData = art || null;
-            }
+            if (mc._nowPlayingInfo) info = mc._nowPlayingInfo();
+            if (!info && mc.nowPlayingInfo) info = mc.nowPlayingInfo();
           } catch (_) {}
 
-          const tk = env.bundleId + "|" + env.title + "|" + env.artist;
-          if (env.playing && env.title && tk !== lastTrackKey) {
-            lastTrackKey = tk;
-            env.trackChanged = true;
+          if (info) {
+            const t = dictGet(info, "kMRMediaRemoteNowPlayingInfoTitle");
+            const a = dictGet(info, "kMRMediaRemoteNowPlayingInfoArtist");
+            const art = dictGet(info, "kMRMediaRemoteNowPlayingInfoArtworkData");
+            const rate = Number(dictGet(info, "kMRMediaRemoteNowPlayingInfoPlaybackRate") || 0);
+            env.title = t ? String(t) : "";
+            env.artist = a ? String(a) : "";
+            env.artworkData = art || null;
+            if (rate > 0.01) isPlaying = true;
           }
+        }
+
+        if (!isPlaying) {
+          try {
+            const AVSystemController = getCls("AVSystemController");
+            const avsc = AVSystemController ? AVSystemController.sharedAVSystemController() : null;
+            if (avsc && avsc.attributeForKey_) {
+              const p1 = avsc.attributeForKey_("AVSystemController_SomeClientIsPlayingAttribute");
+              const p2 = avsc.attributeForKey_("AVSystemController_PlayingAttribute");
+              if (Number(p1) > 0 || Number(p2) > 0) isPlaying = true;
+            }
+          } catch (_) {}
+        }
+
+        if (!isPlaying) {
+          try {
+            const AVAudioSession = getCls("AVAudioSession");
+            if (AVAudioSession && AVAudioSession.sharedInstance().isOtherAudioPlaying()) {
+              isPlaying = true;
+            }
+          } catch (_) {}
+        }
+
+        env.playing = isPlaying;
+
+        const tk = env.bundleId + "|" + env.title + "|" + env.artist;
+        if (env.playing && env.title && tk !== lastTrackKey) {
+          lastTrackKey = tk;
+          env.trackChanged = true;
         }
       } catch (_) {}
     }
@@ -440,7 +474,24 @@
           tStereoR = normR;
           tChorus = clamp((normL + normR) * 0.65, 0, 1);
         } catch (_) {}
+      } else if (!env.playing && cfg.idleAmbient && cfg.audioSource !== "Microphone (Live)") {
+        // Serene Liquid Glass ambient breathing state so visuals are alive on Home Screen even before hitting play
+        env.playing = true;
+        env.ambient = true;
+        const t = nowMs * 0.001;
+        env.phase = t;
+        const breath = 0.5 + 0.5 * Math.sin(t * 1.15);
+        const shimmer = 0.5 + 0.5 * Math.sin(t * 2.1 + 1.1);
+        tSub = 0.24 + 0.22 * breath;
+        tBass = 0.26 + 0.24 * breath;
+        tMid = 0.22 + 0.20 * shimmer;
+        tHigh = 0.18 + 0.18 * (0.5 + 0.5 * Math.sin(t * 3.1));
+        tAir = 0.15 + 0.15 * shimmer;
+        tStereoL = 0.28 + 0.18 * Math.sin(t * 0.8);
+        tStereoR = 0.28 + 0.18 * Math.cos(t * 0.8);
+        tChorus = 0.25 + 0.15 * breath;
       } else if (env.playing) {
+        env.ambient = false;
         // Musical spectral synthesis anchored to real MediaRemote playback + live output volume + title hash BPM
         const seed = (env.title.length * 17 + env.artist.length * 31) % 24;
         const bpm = cfg.audioSource === "Demo Beat (Test)" ? 124 : (108 + seed);
@@ -683,15 +734,45 @@
       return null;
     }
 
-    function makeGradientLayer(frame) {
-      const CAGradientLayer = getCls("CAGradientLayer");
-      if (!CAGradientLayer) return null;
-      const g = CAGradientLayer.layer();
-      g.setFrame_(frame);
-      g.setStartPoint_([0.1, 0.0]);
-      g.setEndPoint_([0.9, 1.0]);
-      g.setOpacity_(0.0);
-      return g;
+    function makeShapeAuroraLayer(frame, lineWidth, shadowRadius) {
+      const CAShapeLayer = getCls("CAShapeLayer");
+      if (!CAShapeLayer) return null;
+      const s = CAShapeLayer.layer();
+      s.setFrame_(frame);
+      s.setFillColor_(null);
+      s.setLineWidth_(lineWidth || 2.0);
+      s.setLineCap_("round");
+      s.setShadowOffset_([0, 0]);
+      s.setShadowRadius_(shadowRadius || 24.0);
+      s.setShadowOpacity_(0.85);
+      s.setOpacity_(0.0);
+      return s;
+    }
+
+    function makeSolidGlowLayer(frame) {
+      const CALayer = getCls("CALayer");
+      if (!CALayer) return null;
+      const l = CALayer.layer();
+      l.setFrame_(frame);
+      l.setOpacity_(0.0);
+      return l;
+    }
+
+    function findHomeRootLayer() {
+      const candidates = ["SBHomeScreenWindow", "SBRootFolderView", "SBIconListView"];
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          const list = views(candidates[i]);
+          if (list && list.length > 0) {
+            const v = candidates[i] === "SBIconListView" && list[0].superview ? list[0].superview() : list[0];
+            if (v && v.layer) return v.layer();
+          }
+        } catch (_) {}
+      }
+      if (wallpaperView && wallpaperView.superview && wallpaperView.superview().layer) {
+        return wallpaperView.superview().layer();
+      }
+      return null;
     }
 
     function ensureAttached(nowMs, metrics) {
@@ -707,12 +788,10 @@
 
       const fullFrame = [0, 0, metrics.width, metrics.height];
       try {
-        const homeWins = views("SBHomeScreenWindow");
-        const homeRoot = (homeWins && homeWins.length > 0) ? homeWins[0] : null;
-        if (homeRoot && homeRoot.layer && !behindLayer) {
-          const rootLayer = homeRoot.layer();
-          behindLayer = makeGradientLayer(fullFrame);
-          chorusVeilLayer = makeGradientLayer(fullFrame);
+        const rootLayer = findHomeRootLayer();
+        if (rootLayer && !behindLayer) {
+          behindLayer = makeShapeAuroraLayer(fullFrame, 3.0, 28.0);
+          chorusVeilLayer = makeSolidGlowLayer(fullFrame);
           if (behindLayer) rootLayer.insertSublayer_atIndex_(behindLayer, 0);
           if (chorusVeilLayer) rootLayer.insertSublayer_atIndex_(chorusVeilLayer, 1);
         }
@@ -721,12 +800,12 @@
         if (dockViews && dockViews.length > 0 && dockViews[0].layer) {
           const dockLayer = dockViews[0].layer();
           if (!midLayer && dockViews[0].superview && dockViews[0].superview().layer) {
-            midLayer = makeGradientLayer([0, metrics.height * 0.45, metrics.width, metrics.height * 0.45]);
+            midLayer = makeShapeAuroraLayer([0, metrics.height * 0.42, metrics.width, metrics.height * 0.46], 2.5, 18.0);
             if (midLayer) dockViews[0].superview().layer().insertSublayer_below_(midLayer, dockLayer);
           }
           if (!frontDockLayer) {
             const db = dockViews[0].bounds ? dockViews[0].bounds() : [0, 0, metrics.width, 96];
-            frontDockLayer = makeGradientLayer([0, 0, Number(db[2]) || metrics.width, 4]);
+            frontDockLayer = makeShapeAuroraLayer([0, 0, Number(db[2]) || metrics.width, 10], 2.4, 10.0);
             if (frontDockLayer) dockLayer.addSublayer_(frontDockLayer);
           }
         }
@@ -740,8 +819,9 @@
       }
       ensureAttached(nowMs, metrics);
 
-      const NSArray = getCls("NSArray");
+      const UIBezierPath = getCls("UIBezierPath");
       const zScale = cfg.preset.zAlpha * (1.0 - spotlightOpen * 0.55);
+      const w = metrics.width, h = metrics.height;
 
       // 1. Wallpaper Living Lens (0.3% - 1.2% subtle breathing zoom + 3D gyro parallax)
       if (wallpaperView && cfg.wallpaperBreath > 0) {
@@ -749,65 +829,92 @@
           const zoom = 1.0 + clamp(env.subBass * 0.01 * cfg.wallpaperBreath, 0, 0.012);
           const px = clamp(motion.roll * 5.5 + windX * 0.12, -6.5, 6.5);
           const py = clamp(motion.pitch * 4.5, -5.5, 5.5);
-          // Affine transform: [a, b, c, d, tx, ty]
           wallpaperView.setTransform_([zoom, 0, 0, zoom, px, py]);
         } catch (_) {}
       }
 
-      // 2. Behind-Icons Silk Aurora + Chorus Veil
-      if (behindLayer && NSArray) {
+      // 2. Behind-Icons Silk Aurora Ribbon (100% native CAShapeLayer + CGColorRef)
+      if (behindLayer && UIBezierPath) {
         try {
-          const c0 = makeCGColor(palette[0], clamp(0.16 * env.subBass * zScale, 0, 0.28));
-          const c1 = makeCGColor(palette[1], clamp(0.12 * env.bass * zScale, 0, 0.22));
-          const c2 = makeCGColor(palette[3], 0.0);
-          if (c0 && c1 && c2) {
-            behindLayer.setColors_(NSArray.arrayWithObjects_(c0, c1, c2, null));
-            const drift = clamp(0.5 + Math.sin(env.phase * 0.65) * 0.25 + windX * 0.015, 0.05, 0.95);
-            behindLayer.setStartPoint_([drift, 0.0]);
-            behindLayer.setEndPoint_([1.0 - drift, 1.0]);
-            behindLayer.setOpacity_(clamp((0.25 + env.subBass * 0.65) * zScale, 0, 0.9));
+          const p = UIBezierPath.bezierPath();
+          const baseY = h * 0.42 + motion.pitch * 18.0;
+          const amp = (28.0 + env.subBass * 64.0) * zScale;
+          const steps = 16;
+          p.moveToPoint_([0, h]);
+          for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            const x = u * w;
+            const y = baseY + Math.sin(u * Math.PI * 2.2 + env.phase * 1.4 + windX * 0.04) * amp
+              + Math.cos(u * Math.PI * 3.5 - env.phase * 0.9) * (amp * 0.4);
+            p.addLineToPoint_([x, y]);
           }
+          p.addLineToPoint_([w, h]);
+          p.closePath();
+          behindLayer.setPath_(p.CGPath());
+          const fillC = makeCGColor(palette[0], clamp((0.10 + env.subBass * 0.18) * zScale, 0, 0.30));
+          const strokeC = makeCGColor(palette[1], clamp((0.25 + env.bass * 0.45) * zScale, 0, 0.72));
+          if (fillC) behindLayer.setFillColor_(fillC);
+          if (strokeC) {
+            behindLayer.setStrokeColor_(strokeC);
+            behindLayer.setShadowColor_(strokeC);
+          }
+          behindLayer.setOpacity_(clamp((0.35 + env.subBass * 0.55) * zScale, 0, 0.92));
         } catch (_) {}
       }
 
-      if (chorusVeilLayer && NSArray) {
+      if (chorusVeilLayer) {
         try {
-          const veilA = clamp((env.chorus - 0.45) * 0.25 * zScale, 0, 0.14);
-          const cv0 = makeCGColor(palette[2], veilA);
-          const cv1 = makeCGColor(palette[0], veilA * 0.5);
-          if (cv0 && cv1) {
-            chorusVeilLayer.setColors_(NSArray.arrayWithObjects_(cv0, cv1, null));
+          const veilA = clamp((env.chorus - 0.35) * 0.18 * zScale, 0, 0.14);
+          const cv = makeCGColor(palette[2], veilA);
+          if (cv) {
+            chorusVeilLayer.setBackgroundColor_(cv);
             chorusVeilLayer.setOpacity_(veilA > 0.005 ? 1.0 : 0.0);
           }
         } catch (_) {}
       }
 
-      // 3. Between-Icons Mid-Frequency Refraction Ribbon
-      if (midLayer && NSArray) {
+      // 3. Between-Icons Mid-Frequency Refraction Wave Ribbon
+      if (midLayer && UIBezierPath) {
         try {
-          const m0 = makeCGColor(palette[1], 0.0);
-          const m1 = makeCGColor(palette[2], clamp(0.14 * env.mid * zScale, 0, 0.22));
-          const m2 = makeCGColor(palette[0], 0.0);
-          if (m0 && m1 && m2) {
-            midLayer.setColors_(NSArray.arrayWithObjects_(m0, m1, m2, null));
-            midLayer.setOpacity_(clamp(env.mid * 0.7 * zScale, 0, 0.8));
+          const mh = h * 0.46;
+          const p = UIBezierPath.bezierPath();
+          const steps = 16;
+          for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            const x = u * w;
+            const y = mh * 0.5 + Math.sin(u * Math.PI * 3.0 - env.phase * 2.2) * (14.0 + env.mid * 36.0);
+            if (i === 0) p.moveToPoint_([x, y]);
+            else p.addLineToPoint_([x, y]);
           }
+          midLayer.setPath_(p.CGPath());
+          const mc = makeCGColor(palette[2], clamp((0.22 + env.mid * 0.42) * zScale, 0, 0.65));
+          if (mc) {
+            midLayer.setStrokeColor_(mc);
+            midLayer.setShadowColor_(mc);
+          }
+          midLayer.setOpacity_(clamp((0.25 + env.mid * 0.6) * zScale, 0, 0.85));
         } catch (_) {}
       }
 
       // 4. Front-of-Dock High-Frequency Prism Sheen
-      if (frontDockLayer && NSArray) {
+      if (frontDockLayer && UIBezierPath) {
         try {
-          const f0 = makeCGColor(palette[3], 0.0);
-          const f1 = makeCGColor(palette[0], clamp(0.45 * env.high * zScale, 0, 0.65));
-          const f2 = makeCGColor(palette[3], 0.0);
-          if (f0 && f1 && f2) {
-            frontDockLayer.setColors_(NSArray.arrayWithObjects_(f0, f1, f2, null));
-            const sweep = (env.phase * 0.4) % 1.0;
-            frontDockLayer.setStartPoint_([clamp(sweep - 0.3, 0, 1), 0.5]);
-            frontDockLayer.setEndPoint_([clamp(sweep + 0.3, 0, 1), 0.5]);
-            frontDockLayer.setOpacity_(clamp(env.high * 0.85 * zScale, 0, 0.95));
+          const f = frontDockLayer.frame ? frontDockLayer.frame() : [0, 0, w, 10];
+          const fw = Number(f[2]) || w;
+          const sweep = 0.15 + ((Math.sin(env.phase * 1.6) * 0.5 + 0.5) * 0.7);
+          const span = fw * (0.28 + env.high * 0.35);
+          const x0 = clamp(fw * sweep - span * 0.5, 16, fw - 32);
+          const x1 = clamp(fw * sweep + span * 0.5, x0 + 20, fw - 16);
+          const p = UIBezierPath.bezierPath();
+          p.moveToPoint_([x0, 3]);
+          p.addLineToPoint_([x1, 3]);
+          frontDockLayer.setPath_(p.CGPath());
+          const fc = makeCGColor(palette[0], clamp((0.35 + env.high * 0.55) * zScale, 0, 0.90));
+          if (fc) {
+            frontDockLayer.setStrokeColor_(fc);
+            frontDockLayer.setShadowColor_(fc);
           }
+          frontDockLayer.setOpacity_(clamp((0.3 + env.high * 0.65) * zScale, 0, 0.95));
         } catch (_) {}
       }
     }
@@ -1178,21 +1285,24 @@
       if (nowMs - lastScanMs < 1800 && dockCaustics) return;
       lastScanMs = nowMs;
 
-      const CAGradientLayer = getCls("CAGradientLayer");
       const CAShapeLayer = getCls("CAShapeLayer");
       const UIBezierPath = getCls("UIBezierPath");
 
-      // 1. SBDockView liquid chamber
-      if (!dockCaustics && CAGradientLayer) {
+      // 1. SBDockView liquid chamber (native CAShapeLayer + CGColorRef)
+      if (!dockCaustics && CAShapeLayer && UIBezierPath) {
         try {
           const docks = views("SBDockView");
           if (docks && docks.length > 0 && docks[0].layer) {
             const d = docks[0];
             const b = d.bounds ? d.bounds() : [0, 0, 396, 94];
             const w = Number(b[2]) || 396, h = Number(b[3]) || 94;
-            dockCaustics = CAGradientLayer.layer();
+            dockCaustics = CAShapeLayer.layer();
             dockCaustics.setFrame_([12, 4, w - 24, h - 12]);
-            dockCaustics.setCornerRadius_(28);
+            dockCaustics.setPath_(UIBezierPath.bezierPathWithRoundedRect_cornerRadius_([0, 0, w - 24, h - 12], 28).CGPath());
+            dockCaustics.setLineWidth_(1.5);
+            dockCaustics.setShadowOffset_([0, 0]);
+            dockCaustics.setShadowRadius_(14.0);
+            dockCaustics.setShadowOpacity_(0.7);
             dockCaustics.setOpacity_(0.0);
             d.layer().insertSublayer_atIndex_(dockCaustics, 0);
 
@@ -1244,22 +1354,19 @@
         return;
       }
       scanTargets(nowMs);
-      const NSArray = getCls("NSArray");
       const gScale = cfg.preset.dockGlass;
 
       // Dock caustics & liquid meniscus top edge
-      if (dockCaustics && NSArray) {
+      if (dockCaustics) {
         try {
-          const shift = clamp(0.5 + (env.stereoR - env.stereoL) * 0.45 + motion.roll * 0.45, 0.05, 0.95);
-          const c0 = makeCGColor(palette[0], clamp(0.18 * env.bass * gScale, 0, 0.3));
-          const c1 = makeCGColor(palette[1], clamp(0.24 * env.mid * gScale, 0, 0.36));
-          const c2 = makeCGColor(palette[3], 0.04);
-          if (c0 && c1 && c2) {
-            dockCaustics.setColors_(NSArray.arrayWithObjects_(c0, c1, c2, null));
-            dockCaustics.setStartPoint_([shift, 0.0]);
-            dockCaustics.setEndPoint_([1.0 - shift, 1.0]);
-            dockCaustics.setOpacity_(clamp((0.25 + env.bass * 0.6) * gScale, 0, 0.85));
+          const fillC = makeCGColor(palette[0], clamp((0.08 + env.bass * 0.16) * gScale, 0, 0.26));
+          const rimC = makeCGColor(palette[1], clamp((0.28 + env.mid * 0.48) * gScale, 0, 0.78));
+          if (fillC) dockCaustics.setFillColor_(fillC);
+          if (rimC) {
+            dockCaustics.setStrokeColor_(rimC);
+            dockCaustics.setShadowColor_(rimC);
           }
+          dockCaustics.setOpacity_(clamp((0.35 + env.bass * 0.55) * gScale, 0, 0.90));
         } catch (_) {}
       }
 
@@ -1351,6 +1458,7 @@
         const scene = findActiveScene();
         const frame = [0, 0, metrics.width, metrics.height];
         edgeWin = scene ? UIWindow.alloc().initWithWindowScene_(scene) : UIWindow.alloc().initWithFrame_(frame);
+        try { edgeWin.setFrame_(frame); } catch (_) {}
         edgeWin.setTag_(TAG_EDGE_WIN);
         edgeWin.setWindowLevel_(WIN_LEVEL_EDGE);
         edgeWin.setUserInteractionEnabled_(false);
@@ -1361,8 +1469,11 @@
         notchWaveLayer = CAShapeLayer.layer();
         notchWaveLayer.setFrame_(frame);
         notchWaveLayer.setFillColor_(null);
-        notchWaveLayer.setLineWidth_(1.8);
+        notchWaveLayer.setLineWidth_(2.2);
         notchWaveLayer.setLineCap_("round");
+        notchWaveLayer.setShadowOffset_([0, 0]);
+        notchWaveLayer.setShadowRadius_(7.0);
+        notchWaveLayer.setShadowOpacity_(0.8);
         root.addSublayer_(notchWaveLayer);
 
         leftBezelLayer = CAShapeLayer.layer();
@@ -1554,16 +1665,20 @@
         if (isLocked) {
           const dateViews = views("SBFLockScreenDateView");
           if (dateViews && dateViews.length > 0 && dateViews[0].superview && dateViews[0].superview().layer) {
-            if (!clockBehindLayer && getCls("CAGradientLayer")) {
-              clockBehindLayer = getCls("CAGradientLayer").layer();
-              clockBehindLayer.setFrame_([0, 60, metrics.width, 220]);
+            if (!clockBehindLayer && getCls("CALayer")) {
+              clockBehindLayer = getCls("CALayer").layer();
+              clockBehindLayer.setFrame_([24, 72, metrics.width - 48, 170]);
+              clockBehindLayer.setCornerRadius_(48);
+              clockBehindLayer.setShadowOffset_([0, 0]);
+              clockBehindLayer.setShadowRadius_(28.0);
+              clockBehindLayer.setShadowOpacity_(0.75);
               dateViews[0].superview().layer().insertSublayer_below_(clockBehindLayer, dateViews[0].layer());
             }
-            if (clockBehindLayer && getCls("NSArray")) {
-              const c0 = makeCGColor(palette[0], 0.22 * env.bass * cScale);
-              const c1 = makeCGColor(palette[2], 0.0);
-              if (c0 && c1) {
-                clockBehindLayer.setColors_(getCls("NSArray").arrayWithObjects_(c0, c1, null));
+            if (clockBehindLayer) {
+              const c0 = makeCGColor(palette[0], clamp(0.16 * env.bass * cScale, 0, 0.25));
+              if (c0) {
+                clockBehindLayer.setBackgroundColor_(c0);
+                clockBehindLayer.setShadowColor_(c0);
                 clockBehindLayer.setOpacity_(clamp(0.3 + env.bass * 0.65, 0, 0.9));
               }
             }
@@ -1578,16 +1693,15 @@
         const swViews = views("SBFluidSwitcherViewController");
         const swItems = views("SBFluidSwitcherItemContainer");
         if (swItems && swItems.length > 0 && swItems[0].superview && swItems[0].superview().layer) {
-          if (!switcherStageLayer && getCls("CAGradientLayer")) {
-            switcherStageLayer = getCls("CAGradientLayer").layer();
+          if (!switcherStageLayer && getCls("CALayer")) {
+            switcherStageLayer = getCls("CALayer").layer();
             switcherStageLayer.setFrame_([0, 0, metrics.width, metrics.height]);
             swItems[0].superview().layer().insertSublayer_atIndex_(switcherStageLayer, 0);
           }
-          if (switcherStageLayer && getCls("NSArray")) {
-            const s0 = makeCGColor(palette[1], 0.2 * env.bass * cScale);
-            const s1 = makeCGColor(palette[0], 0.05);
-            if (s0 && s1) {
-              switcherStageLayer.setColors_(getCls("NSArray").arrayWithObjects_(s0, s1, null));
+          if (switcherStageLayer) {
+            const s0 = makeCGColor(palette[1], clamp(0.14 * env.bass * cScale, 0, 0.22));
+            if (s0) {
+              switcherStageLayer.setBackgroundColor_(s0);
               switcherStageLayer.setOpacity_(clamp(0.25 + env.energy * 0.6, 0, 0.8));
             }
           }
@@ -1937,6 +2051,10 @@
     let fallbackTimer = null;
     let lastFrameMs = 0;
     let paused = false;
+    let frameCount = 0;
+    let activeLoopMode = "none";
+    let diagLogged = false;
+    let lastPlayState = "";
 
     function isScreenOn() {
       try {
@@ -1991,27 +2109,62 @@
       const motion = MotionSensor.update();
       const gesture = GestureAndEventHooks.update(nowMs, dt, env, palette, metrics);
 
+      frameCount++;
       ZLayerManager.update(nowMs, env, palette, motion, gesture.windX, gesture.spotlightOpen, metrics);
       EpicenterIconEngine.update(nowMs, dt, env, palette, metrics);
       LiquidGlassOptics.update(nowMs, env, palette, motion);
       OSChromeResonance.update(nowMs, dt, env, palette, metrics);
       HardwareSync.update(nowMs, env);
+
+      if (!diagLogged) {
+        diagLogged = true;
+        let icCount = 0, dkCount = 0;
+        try { icCount = (views("SBIconView") || []).length; } catch (_) {}
+        try { dkCount = (views("SBDockView") || []).length; } catch (_) {}
+        safeLog(
+          "first frame OK (loop=" + activeLoopMode +
+          ", screen=" + Math.round(metrics.width) + "x" + Math.round(metrics.height) +
+          ", playing=" + env.playing + ", ambient=" + !!env.ambient +
+          ", icons=" + icCount + ", docks=" + dkCount + ")"
+        );
+      }
+
+      const pState = (env.playing ? (env.ambient ? "ambient" : "music") : "idle") + "|" + (env.title || "");
+      if (pState !== lastPlayState) {
+        lastPlayState = pState;
+        safeLog("state ->", pState, "vol=" + Math.round((env.volume || 0) * 100) + "%");
+      }
     }
 
     function stopLoop() {
       try { if (displayLink) displayLink.invalidate(); } catch (_) {}
       displayLink = null;
-      if (fallbackTimer && typeof fallbackTimer.stop === "function") {
+      if (typeof fallbackTimer === "function") {
+        try { fallbackTimer(); } catch (_) {}
+      } else if (fallbackTimer && typeof fallbackTimer.stop === "function") {
         try { fallbackTimer.stop(); } catch (_) {}
       }
       fallbackTimer = null;
+      activeLoopMode = "none";
+    }
+
+    function startTimerLoop(reason) {
+      try { if (displayLink) displayLink.invalidate(); } catch (_) {}
+      displayLink = null;
+      if (typeof fallbackTimer === "function") { try { fallbackTimer(); } catch (_) {} }
+      else if (fallbackTimer && typeof fallbackTimer.stop === "function") { try { fallbackTimer.stop(); } catch (_) {} }
+      const interval = clamp(1.0 / cfg.targetFps, 0.02, 1.0 / 24.0);
+      activeLoopMode = "timer";
+      fallbackTimer = every(interval, stepFrame);
+      safeLog("Timer loop active at ~" + Math.round(1 / interval) + "Hz (" + reason + ")");
     }
 
     function startLoop() {
       stopLoop();
       lastFrameMs = 0;
+      const startTicks = frameCount;
 
-      // Prefer CADisplayLink when newClass is available (resident.js), fallback to every() in Script.m mode
+      // Try CADisplayLink when newClass is available, with automatic 0.8s liveness watchdog to every()
       if (typeof newClass === "function") {
         try {
           const CADisplayLink = getCls("CADisplayLink");
@@ -2024,10 +2177,16 @@
             }
             if (!dlTarget && dlTargetCls) dlTarget = dlTargetCls.alloc().init();
             if (dlTarget) {
+              activeLoopMode = "displayLink";
               displayLink = CADisplayLink.displayLinkWithTarget_selector_(dlTarget, "onTick:");
               try { displayLink.setPreferredFramesPerSecond_(cfg.targetFps); } catch (_) {}
               displayLink.addToRunLoop_forMode_(NSRunLoop.mainRunLoop(), "kCFRunLoopCommonModes");
-              safeLog("CADisplayLink started at", cfg.targetFps, "Hz");
+              safeLog("CADisplayLink started at", cfg.targetFps, "Hz (watchdog armed)");
+              after(0.8, function () {
+                if (isActive && cfg.enabled && activeLoopMode === "displayLink" && frameCount === startTicks) {
+                  startTimerLoop("CADisplayLink watchdog fallback");
+                }
+              });
               return;
             }
           }
@@ -2036,9 +2195,7 @@
         }
       }
 
-      const interval = clamp(1.0 / cfg.targetFps, 1.0 / 120.0, 1.0 / 30.0);
-      fallbackTimer = every(interval, stepFrame);
-      safeLog("Timer loop started at", cfg.targetFps, "Hz");
+      startTimerLoop("direct");
     }
 
     function teardownAll() {
