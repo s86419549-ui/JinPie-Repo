@@ -1,4 +1,4 @@
-// JinBeat v1.2.0 - Apple Liquid Glass Real-Time SpringBoard Audio Visualizer for iOS 27 JinSB
+// JinBeat v1.2.2 - Apple Liquid Glass Real-Time SpringBoard Audio Visualizer for iOS 27 JinSB
 // Target: iPhone 14 Plus (Notch) & Dynamic Island devices, iOS 27.0.1, jinsb 2.6.0
 // Architecture:
 //   1. AudioEngine          - MediaRemote / SBMediaController + AVAudioRecorder Mic + Demo Beat 5-band spring envelope
@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.2.1";
+  const VERSION = "1.2.2";
   const TAG_EDGE_WIN = 4990101;
   const TAG_HUD_WIN = 4990102;
   const WIN_LEVEL_EDGE = 10000015.0;
@@ -284,6 +284,7 @@
     let micRecorder = null;
     let micActive = false;
     let lastMediaPollMs = 0;
+    let mediaPlaying = false;
     let lastTrackKey = "";
     let lastOutputVolume = -1;
     let volumeRippleEvent = null;
@@ -394,6 +395,7 @@
       if (cfg.audioSource === "Demo Beat (Test)") {
         const idx = Math.floor(nowMs / 18000) % DEMO_TRACKS.length;
         const tr = DEMO_TRACKS[idx];
+        mediaPlaying = true;
         env.playing = true;
         env.bundleId = tr.bundleId;
         env.title = tr.title;
@@ -465,10 +467,10 @@
           } catch (_) {}
         }
 
-        env.playing = isPlaying;
+        mediaPlaying = isPlaying;
 
         const tk = env.bundleId + "|" + env.title + "|" + env.artist;
-        if (env.playing && env.title && tk !== lastTrackKey) {
+        if (mediaPlaying && env.title && tk !== lastTrackKey) {
           lastTrackKey = tk;
           env.trackChanged = true;
         }
@@ -513,6 +515,7 @@
           const pk = clamp((pkL + 46) / 42, 0, 1);
           const transient = clamp((pk - (normL + normR) * 0.5) * 2.2, 0, 1);
           env.playing = (normL + normR) > 0.06;
+          env.ambient = false;
           tSub = clamp(normL * 0.8 + transient * 0.5, 0, 1);
           tBass = clamp(pk * 0.95, 0, 1);
           tMid = clamp((normL + normR) * 0.55, 0, 1);
@@ -522,23 +525,9 @@
           tStereoR = normR;
           tChorus = clamp((normL + normR) * 0.65, 0, 1);
         } catch (_) {}
-      } else if (!env.playing && cfg.idleAmbient && cfg.audioSource !== "Microphone (Live)") {
-        // Serene Liquid Glass ambient breathing state so visuals are alive on Home Screen even before hitting play
+      } else if (mediaPlaying && cfg.audioSource !== "Microphone (Live)") {
         env.playing = true;
-        env.ambient = true;
-        const t = nowMs * 0.001;
-        env.phase = t;
-        const breath = 0.5 + 0.5 * Math.sin(t * 1.15);
-        const shimmer = 0.5 + 0.5 * Math.sin(t * 2.1 + 1.1);
-        tSub = 0.24 + 0.22 * breath;
-        tBass = 0.26 + 0.24 * breath;
-        tMid = 0.22 + 0.20 * shimmer;
-        tHigh = 0.18 + 0.18 * (0.5 + 0.5 * Math.sin(t * 3.1));
-        tAir = 0.15 + 0.15 * shimmer;
-        tStereoL = 0.28 + 0.18 * Math.sin(t * 0.8);
-        tStereoR = 0.28 + 0.18 * Math.cos(t * 0.8);
-        tChorus = 0.25 + 0.15 * breath;
-      } else if (env.playing) {
+        env.ambient = false;
         env.ambient = false;
         // Musical spectral synthesis anchored to real MediaRemote playback + live output volume + title hash BPM
         const seed = (env.title.length * 17 + env.artist.length * 31) % 24;
@@ -568,6 +557,25 @@
         tStereoL = clamp(tMid * (0.75 - pan * 0.4) + tBass * 0.3, 0, 1);
         tStereoR = clamp(tMid * (0.75 + pan * 0.4) + tHigh * 0.3, 0, 1);
         tChorus = clamp(chorusArc * (0.6 + 0.4 * tBass), 0, 1);
+      } else if (cfg.idleAmbient && cfg.audioSource !== "Microphone (Live)") {
+        // Serene Liquid Glass ambient breathing state (never mutates mediaPlaying -> zero strobe)
+        env.playing = true;
+        env.ambient = true;
+        const t = nowMs * 0.001;
+        env.phase = t;
+        const breath = 0.5 + 0.5 * Math.sin(t * 1.15);
+        const shimmer = 0.5 + 0.5 * Math.sin(t * 2.1 + 1.1);
+        tSub = 0.30 + 0.26 * breath;
+        tBass = 0.32 + 0.28 * breath;
+        tMid = 0.28 + 0.24 * shimmer;
+        tHigh = 0.24 + 0.22 * (0.5 + 0.5 * Math.sin(t * 3.1));
+        tAir = 0.20 + 0.18 * shimmer;
+        tStereoL = 0.34 + 0.20 * Math.sin(t * 0.8);
+        tStereoR = 0.34 + 0.20 * Math.cos(t * 0.8);
+        tChorus = 0.30 + 0.18 * breath;
+      } else {
+        env.playing = false;
+        env.ambient = false;
       }
 
       const scale = cfg.masterIntensity;
@@ -597,7 +605,9 @@
 
     function teardown() {
       stopMic();
+      mediaPlaying = false;
       env.playing = false;
+      env.ambient = false;
       env.subBass = env.bass = env.mid = env.high = env.air = env.energy = env.chorus = env.beatAttack = 0;
     }
 
@@ -899,11 +909,11 @@
           p.addLineToPoint_([w, h]);
           p.closePath();
           setLayerPath("z_behind", behindLayer, p);
-          setLayerCGColor("z_behind_fill", behindLayer, "setFillColor_", palette[0], clamp((0.10 + env.subBass * 0.18) * zScale, 0, 0.30));
-          const bStrokeA = clamp((0.25 + env.bass * 0.45) * zScale, 0, 0.72);
+          setLayerCGColor("z_behind_fill", behindLayer, "setFillColor_", palette[0], clamp((0.11 + env.subBass * 0.18) * zScale, 0, 0.32));
+          const bStrokeA = clamp((0.34 + env.bass * 0.48) * zScale, 0, 0.86);
           setLayerCGColor("z_behind_stroke", behindLayer, "setStrokeColor_", palette[1], bStrokeA);
-          setLayerCGColor("z_behind_shadow", behindLayer, "setShadowColor_", palette[1], bStrokeA);
-          behindLayer.setOpacity_(clamp((0.35 + env.subBass * 0.55) * zScale, 0, 0.92));
+          setLayerCGColor("z_behind_shadow", behindLayer, "setShadowColor_", palette[1], clamp(bStrokeA * 0.85, 0, 0.78));
+          behindLayer.setOpacity_(clamp(1.0 - spotlightOpen * 0.55, 0.35, 1.0));
         } catch (_) {}
       }
 
@@ -929,10 +939,10 @@
             else p.addLineToPoint_([x, y]);
           }
           setLayerPath("z_mid", midLayer, p);
-          const mStrokeA = clamp((0.22 + env.mid * 0.42) * zScale, 0, 0.65);
+          const mStrokeA = clamp((0.28 + env.mid * 0.48) * zScale, 0, 0.78);
           setLayerCGColor("z_mid_stroke", midLayer, "setStrokeColor_", palette[2], mStrokeA);
-          setLayerCGColor("z_mid_shadow", midLayer, "setShadowColor_", palette[2], mStrokeA);
-          midLayer.setOpacity_(clamp((0.25 + env.mid * 0.6) * zScale, 0, 0.85));
+          setLayerCGColor("z_mid_shadow", midLayer, "setShadowColor_", palette[2], clamp(mStrokeA * 0.85, 0, 0.70));
+          midLayer.setOpacity_(clamp(1.0 - spotlightOpen * 0.55, 0.35, 1.0));
         } catch (_) {}
       }
 
@@ -949,10 +959,10 @@
           p.moveToPoint_([x0, 3]);
           p.addLineToPoint_([x1, 3]);
           setLayerPath("z_front", frontDockLayer, p);
-          const fStrokeA = clamp((0.35 + env.high * 0.55) * zScale, 0, 0.90);
+          const fStrokeA = clamp((0.40 + env.high * 0.52) * zScale, 0, 0.92);
           setLayerCGColor("z_front_stroke", frontDockLayer, "setStrokeColor_", palette[0], fStrokeA);
-          setLayerCGColor("z_front_shadow", frontDockLayer, "setShadowColor_", palette[0], fStrokeA);
-          frontDockLayer.setOpacity_(clamp((0.3 + env.high * 0.65) * zScale, 0, 0.95));
+          setLayerCGColor("z_front_shadow", frontDockLayer, "setShadowColor_", palette[0], clamp(fStrokeA * 0.85, 0, 0.82));
+          frontDockLayer.setOpacity_(1.0);
         } catch (_) {}
       }
     }
@@ -1022,19 +1032,59 @@
       return rgb;
     }
 
-    function scanIcons(nowMs) {
-      if (nowMs - lastScanMs < 1400 && Object.keys(iconCache).length > 0) return;
+    function scanIcons(nowMs, metrics) {
+      if (nowMs - lastScanMs < 1100 && Object.keys(iconCache).length > 0) return;
       lastScanMs = nowMs;
+
+      const sw = (metrics && metrics.width) || 428;
+      const sh = (metrics && metrics.height) || 926;
 
       try {
         const list = views("SBIconView");
         if (!list) return;
         const seen = {};
-        for (let i = 0; i < list.length && i < 64; i++) {
+        let activeCount = 0;
+        for (let i = 0; i < list.length && activeCount < 44; i++) {
           const v = list[i];
           if (!v) continue;
+
+          // Filter to actually visible, on-screen icons so active Home Screen page + Dock are 100% covered
+          try {
+            if (v.window && !v.window()) continue;
+            if (v.isHidden && v.isHidden()) continue;
+            if (v.alpha && Number(v.alpha()) < 0.05) continue;
+          } catch (_) {}
+
+          let cx = 0, cy = 0, hasScreenPos = false;
+          try {
+            const b = v.bounds ? v.bounds() : null;
+            const bw = b ? Number(b[2]) : 60;
+            const bh = b ? Number(b[3]) : 60;
+            if (bw < 16 || bh < 16) continue;
+            if (v.convertPoint_toView_) {
+              const pt = v.convertPoint_toView_([bw * 0.5, bh * 0.5], null);
+              if (pt) {
+                cx = Number(pt[0]);
+                cy = Number(pt[1]);
+                hasScreenPos = true;
+              }
+            }
+          } catch (_) {}
+
+          if (!hasScreenPos) {
+            try {
+              const c = v.center ? v.center() : null;
+              if (c) { cx = Number(c[0]) || 0; cy = Number(c[1]) || 0; }
+            } catch (_) {}
+          }
+
+          if (hasScreenPos && (cx < -16 || cx > sw + 16 || cy < -16 || cy > sh + 16)) {
+            continue;
+          }
+
           const k = getPtrKey(v);
           seen[k] = true;
+          activeCount++;
           if (!iconCache[k]) {
             let bid = "";
             try {
@@ -1052,6 +1102,7 @@
               }
             } catch (_) {}
             iconCache[k] = {
+              key: k,
               view: v,
               bundleId: bid,
               rgb: deterministicIconRGB(bid, i),
@@ -1059,14 +1110,13 @@
               origShadowOpacity: origSO,
               origShadowRadius: origSR,
               prismLayer: null,
-              cx: 0,
-              cy: 0
+              cx: cx,
+              cy: cy
             };
+          } else {
+            iconCache[k].cx = cx;
+            iconCache[k].cy = cy;
           }
-          try {
-            const c = v.center ? v.center() : null;
-            if (c) { iconCache[k].cx = Number(c[0]) || 0; iconCache[k].cy = Number(c[1]) || 0; }
-          } catch (_) {}
         }
 
         // Clean stale icons removed from hierarchy
@@ -1116,6 +1166,11 @@
           rec.prismLayer = null;
         }
       } catch (_) {}
+      if (rec.key) {
+        delete cgColorPool["epi_halo_" + rec.key];
+        delete cgColorPool["epi_prism_stroke_" + rec.key];
+        delete retainedPaths["epi_prism_" + rec.key];
+      }
     }
 
     function updateConstellations(records, env, palette, metrics) {
@@ -1170,7 +1225,7 @@
         restoreAll();
         return;
       }
-      scanIcons(nowMs);
+      scanIcons(nowMs, metrics);
       ripplePhase += dt * (4.6 + env.bass * 3.2);
 
       const keys = Object.keys(iconCache);
@@ -1393,11 +1448,11 @@
       // Dock caustics & liquid meniscus top edge
       if (dockCaustics) {
         try {
-          setLayerCGColor("lg_dock_fill", dockCaustics, "setFillColor_", palette[0], clamp((0.08 + env.bass * 0.16) * gScale, 0, 0.26));
-          const dRimA = clamp((0.28 + env.mid * 0.48) * gScale, 0, 0.78);
+          setLayerCGColor("lg_dock_fill", dockCaustics, "setFillColor_", palette[0], clamp((0.10 + env.bass * 0.18) * gScale, 0, 0.28));
+          const dRimA = clamp((0.34 + env.mid * 0.50) * gScale, 0, 0.85);
           setLayerCGColor("lg_dock_stroke", dockCaustics, "setStrokeColor_", palette[1], dRimA);
-          setLayerCGColor("lg_dock_shadow", dockCaustics, "setShadowColor_", palette[1], dRimA);
-          dockCaustics.setOpacity_(clamp((0.35 + env.bass * 0.55) * gScale, 0, 0.90));
+          setLayerCGColor("lg_dock_shadow", dockCaustics, "setShadowColor_", palette[1], clamp(dRimA * 0.85, 0, 0.75));
+          dockCaustics.setOpacity_(1.0);
         } catch (_) {}
       }
 
@@ -2128,10 +2183,23 @@
       const gesture = GestureAndEventHooks.update(nowMs, dt, env, palette, metrics);
 
       frameCount++;
-      ZLayerManager.update(nowMs, env, palette, motion, gesture.windX, gesture.spotlightOpen, metrics);
-      EpicenterIconEngine.update(nowMs, dt, env, palette, metrics);
-      LiquidGlassOptics.update(nowMs, env, palette, motion);
-      OSChromeResonance.update(nowMs, dt, env, palette, metrics);
+      const CATransaction = getCls("CATransaction");
+      let txStarted = false;
+      try {
+        if (CATransaction && CATransaction.begin && CATransaction.setDisableActions_) {
+          CATransaction.begin();
+          CATransaction.setDisableActions_(true);
+          txStarted = true;
+        }
+        ZLayerManager.update(nowMs, env, palette, motion, gesture.windX, gesture.spotlightOpen, metrics);
+        EpicenterIconEngine.update(nowMs, dt, env, palette, metrics);
+        LiquidGlassOptics.update(nowMs, env, palette, motion);
+        OSChromeResonance.update(nowMs, dt, env, palette, metrics);
+      } finally {
+        if (txStarted) {
+          try { CATransaction.commit(); } catch (_) {}
+        }
+      }
       HardwareSync.update(nowMs, env);
 
       if (!diagLogged) {
@@ -2177,7 +2245,7 @@
       displayLink = null;
       if (typeof fallbackTimer === "function") { try { fallbackTimer(); } catch (_) {} }
       else if (fallbackTimer && typeof fallbackTimer.stop === "function") { try { fallbackTimer.stop(); } catch (_) {} }
-      const interval = clamp(1.0 / cfg.targetFps, 0.02, 1.0 / 24.0);
+      const interval = clamp(1.0 / cfg.targetFps, 1.0 / 120.0, 1.0 / 24.0);
       activeLoopMode = "timer";
       fallbackTimer = every(interval, stepFrame);
       safeLog("Timer loop active at ~" + Math.round(1 / interval) + "Hz (" + reason + ")");
