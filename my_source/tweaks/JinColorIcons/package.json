@@ -1,7 +1,7 @@
 {
   "id": "com.jincoloricons.mosaic",
   "name": "JinColorIcons",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "author": "s86419549-ui",
   "section": "Fun",
   "description": "実物のアプリアイコン(SBIconView)の物理移動と2アイコン半透明ブレンドだけでホーム画面にフルカラー動画を再生。画面上の操作バー(動画選択・解析・再生/停止)と横動画の自動縦変換に対応。",

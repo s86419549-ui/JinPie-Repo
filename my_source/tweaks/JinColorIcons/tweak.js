@@ -1,4 +1,4 @@
-// JinColorIcons v1.3.1 - Full-Color Video via Real SBIconView Movement & Dual-Icon Translucent Blending.
+// JinColorIcons v1.3.2 - Full-Color Video via Real SBIconView Movement & Dual-Icon Translucent Blending.
 // Strict visual rule: ZERO solid-color layers, ZERO color overlays, ZERO tint filters.
 // Every single frame is composed exclusively from real app icons (SBIconView) and their snapshot clones,
 // matched by representative RGB color + analytical optimal alpha blending of a second different app icon.
@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.3.1";
+  const VERSION = "1.3.2";
   const TAG_STAGE = 4990301;
   const TAG_HUD = 4990302;
   const TAG_PICKER_WIN = 4990303;
@@ -888,28 +888,102 @@
     return 0n;
   }
 
-  function averageRGBFromCGImage(cgImgRef) {
+  let cachedRGBColorSpace = 0n;
+  function getDeviceRGBColorSpace(tools) {
+    if (cachedRGBColorSpace) return cachedRGBColorSpace;
+    try {
+      cachedRGBColorSpace = tools.C("CGColorSpaceCreateDeviceRGB");
+    } catch (_) {}
+    return cachedRGBColorSpace;
+  }
+
+  // Rasterize ANY CGImageRef (including iOS IOSurface-backed AVAssetImageGenerator frames & icon snapshots)
+  // into a compact RGBA8 byte buffer via CGBitmapContext + UIGraphicsPushContext + UIImage.drawInRect:.
+  // Note: UIImage.drawInRect: in an unflipped CGBitmapContext writes row 0 at bottom, so flippedY=true.
+  function rasterizeCGImageToRGBA(cgImgRef, targetW, targetH) {
     const tools = typeof globalThis !== "undefined" && globalThis.__jinsb && globalThis.__jinsb.tools;
     if (!tools || typeof tools.C !== "function" || !cgImgRef) return null;
     const cgPtr = toRawPtr(cgImgRef, tools);
     if (!cgPtr) return null;
 
+    let srcW = 0, srcH = 0;
+    try {
+      srcW = Number(tools.C("CGImageGetWidth", cgPtr));
+      srcH = Number(tools.C("CGImageGetHeight", cgPtr));
+    } catch (_) {}
+    if (srcW <= 0 || srcH <= 0) return null;
+
+    const w = Math.max(1, targetW || srcW);
+    const h = Math.max(1, targetH || srcH);
+    const bpr = w * 4;
+
+    let ctxPtr = 0n;
+    let pushed = false;
+    try {
+      const NSMutableData = getCls("NSMutableData");
+      const UIImage = getCls("UIImage");
+      const csPtr = getDeviceRGBColorSpace(tools);
+      if (NSMutableData && UIImage && csPtr) {
+        const bufData = NSMutableData.dataWithLength_(bpr * h);
+        const rawBufPtr = bufData ? toRawPtr(bufData.mutableBytes(), tools) : 0n;
+        if (rawBufPtr) {
+          // kCGImageAlphaPremultipliedLast (1) | kCGBitmapByteOrder32Big (0x4000) => guaranteed [R, G, B, A]
+          const binfo = BigInt(1 | 0x4000);
+          ctxPtr = tools.C("CGBitmapContextCreate", rawBufPtr, BigInt(w), BigInt(h), 8n, BigInt(bpr), csPtr, binfo);
+          if (ctxPtr) {
+            // Pass original cgImgRef (Number or Pointer) to ObjC UIImage.imageWithCGImage_!
+            const uiImg = UIImage.imageWithCGImage_(cgImgRef);
+            if (uiImg && uiImg.drawInRect_) {
+              tools.C("UIGraphicsPushContext", ctxPtr);
+              pushed = true;
+              uiImg.drawInRect_([0, 0, w, h]);
+              tools.C("UIGraphicsPopContext");
+              pushed = false;
+              const bytes = decodeBase64ToBytes(String(bufData.base64EncodedStringWithOptions_(0)));
+              if (bytes && bytes.length >= bpr * h) {
+                return { bytes: bytes, w: w, h: h, bpr: bpr, bpp: 4, isBGRA: false, flippedY: true, srcW: srcW, srcH: srcH };
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      safeLog("rasterize error:", e);
+    } finally {
+      if (pushed) { try { tools.C("UIGraphicsPopContext"); } catch (_) {} }
+      if (ctxPtr) { try { tools.C("CGContextRelease", ctxPtr); } catch (_) {} }
+    }
+
+    // Fallback: direct CGDataProviderCopyData (for non-IOSurface CGImages)
     let cfDataPtr = 0n;
     try {
-      const w = Number(tools.C("CGImageGetWidth", cgPtr));
-      const h = Number(tools.C("CGImageGetHeight", cgPtr));
-      const bpr = Number(tools.C("CGImageGetBytesPerRow", cgPtr));
-      const bpp = Math.max(1, Number(tools.C("CGImageGetBitsPerPixel", cgPtr)) >> 3);
-      if (w <= 0 || h <= 0 || bpr <= 0) return null;
-
+      const sbpr = Number(tools.C("CGImageGetBytesPerRow", cgPtr));
+      const sbpp = Math.max(1, Number(tools.C("CGImageGetBitsPerPixel", cgPtr)) >> 3);
+      if (sbpr <= 0) return null;
+      let isBGRA = false;
+      try {
+        const binfo = Number(tools.C("CGImageGetBitmapInfo", cgPtr));
+        if ((binfo & 0x7000) === 0x2000 && [2, 4, 6].indexOf(binfo & 0x1F) !== -1) isBGRA = true;
+      } catch (_) {}
       const prov = tools.C("CGImageGetDataProvider", cgPtr);
       if (!prov) return null;
       cfDataPtr = tools.C("CGDataProviderCopyData", prov);
       if (!cfDataPtr) return null;
-
       const nsData = tools.wrap(tools.nativeAt(cfDataPtr));
       const bytes = decodeBase64ToBytes(String(nsData.base64EncodedStringWithOptions_(0)));
+      return { bytes: bytes, w: srcW, h: srcH, bpr: sbpr, bpp: sbpp, isBGRA: isBGRA, flippedY: false, srcW: srcW, srcH: srcH };
+    } catch (_) {
+      return null;
+    } finally {
+      try { if (cfDataPtr) tools.C("CFRelease", cfDataPtr); } catch (_) {}
+    }
+  }
 
+  function averageRGBFromCGImage(cgImgRef) {
+    try {
+      const img = rasterizeCGImageToRGBA(cgImgRef, 16, 16);
+      if (!img || !img.bytes) return null;
+      const w = img.w, h = img.h, bpr = img.bpr, bpp = img.bpp, bytes = img.bytes, isBGRA = img.isBGRA;
       // Sample center 70% of icon (ignoring transparent rounded corners).
       const x0 = Math.floor(w * 0.15), x1 = Math.ceil(w * 0.85);
       const y0 = Math.floor(h * 0.15), y1 = Math.ceil(h * 0.85);
@@ -924,9 +998,11 @@
           if (idx + 2 >= bytes.length) continue;
           const a = bpp >= 4 ? bytes[idx + 3] : 255;
           if (a < 32) continue;
-          sr += bytes[idx];
-          sg += bytes[idx + 1];
-          sb += bytes[idx + 2];
+          if (isBGRA) {
+            sb += bytes[idx]; sg += bytes[idx + 1]; sr += bytes[idx + 2];
+          } else {
+            sr += bytes[idx]; sg += bytes[idx + 1]; sb += bytes[idx + 2];
+          }
           cnt++;
         }
       }
@@ -934,8 +1010,6 @@
       return [Math.round(sr / cnt), Math.round(sg / cnt), Math.round(sb / cnt)];
     } catch (_) {
       return null;
-    } finally {
-      try { if (cfDataPtr) tools.C("CFRelease", cfDataPtr); } catch (_) {}
     }
   }
 
@@ -1084,40 +1158,25 @@
     const cgPtr = toRawPtr(cgImgRef, tools);
     if (!cgPtr) return null;
 
-    let cfDataPtr = 0n;
     try {
-      const w = Number(tools.C("CGImageGetWidth", cgPtr));
-      const h = Number(tools.C("CGImageGetHeight", cgPtr));
-      const bpr = Number(tools.C("CGImageGetBytesPerRow", cgPtr));
-      const bpp = Math.max(1, Number(tools.C("CGImageGetBitsPerPixel", cgPtr)) >> 3);
-      if (w <= 0 || h <= 0 || bpr <= 0) return null;
+      // Rasterize directly to a compact 2x-grid buffer (works on IOSurface-backed video frames!).
+      const sampleW = Math.max(24, cols * 2);
+      const sampleH = Math.max(24, rows * 2);
+      const img = rasterizeCGImageToRGBA(cgImgRef, sampleW, sampleH);
+      if (!img || !img.bytes) return null;
 
-      let isBGRA = false;
-      try {
-        const binfo = Number(tools.C("CGImageGetBitmapInfo", cgPtr));
-        const byteOrder = binfo & 0x7000;
-        const alphaInfo = binfo & 0x1F;
-        if (byteOrder === 0x2000 && (alphaInfo === 2 || alphaInfo === 4 || alphaInfo === 6)) {
-          isBGRA = true;
-        }
-      } catch (_) {}
-
-      const prov = tools.C("CGImageGetDataProvider", cgPtr);
-      if (!prov) return null;
-      cfDataPtr = tools.C("CGDataProviderCopyData", prov);
-      if (!cfDataPtr) return null;
-
-      const nsData = tools.wrap(tools.nativeAt(cfDataPtr));
-      const bytes = decodeBase64ToBytes(String(nsData.base64EncodedStringWithOptions_(0)));
-
-      const frameIsLandscape = w > h * 1.05;
+      const w = img.w, h = img.h, bpr = img.bpr, bpp = img.bpp, bytes = img.bytes;
+      const isBGRA = img.isBGRA, flippedY = img.flippedY;
+      const frameIsLandscape = img.srcW > img.srcH * 1.05;
       const useRotate = frameIsLandscape && portraitTag === "PR";
       const useCenterCrop = frameIsLandscape && portraitTag === "PC";
 
       let cropX0 = 0, cropW = w;
       if (useCenterCrop) {
+        const srcAspect = img.srcW / Math.max(1, img.srcH);
         const targetAspect = cols / Math.max(1, rows);
-        cropW = Math.max(1, Math.min(w, Math.round(h * targetAspect)));
+        const frac = Math.max(0.15, Math.min(1.0, targetAspect / srcAspect));
+        cropW = Math.max(1, Math.min(w, Math.round(w * frac)));
         cropX0 = Math.floor((w - cropW) * 0.5);
       }
 
@@ -1139,20 +1198,17 @@
 
           let sr = 0, sg = 0, sb = 0, cnt = 0;
           for (let oy = 0; oy <= 1; oy++) {
-            const sy = Math.min(h - 1, py + oy);
+            const logicalY = Math.min(h - 1, py + oy);
+            const sy = flippedY ? (h - 1 - logicalY) : logicalY;
             const rowOff = sy * bpr;
             for (let ox = 0; ox <= 1; ox++) {
               const sx = Math.min(w - 1, px + ox);
               const idx = rowOff + sx * bpp;
               if (idx + 2 >= bytes.length) continue;
               if (isBGRA) {
-                sb += bytes[idx];
-                sg += bytes[idx + 1];
-                sr += bytes[idx + 2];
+                sb += bytes[idx]; sg += bytes[idx + 1]; sr += bytes[idx + 2];
               } else {
-                sr += bytes[idx];
-                sg += bytes[idx + 1];
-                sb += bytes[idx + 2];
+                sr += bytes[idx]; sg += bytes[idx + 1]; sb += bytes[idx + 2];
               }
               cnt++;
             }
@@ -1172,7 +1228,6 @@
       safeLog("frame analyze error:", e);
       return null;
     } finally {
-      try { if (cfDataPtr) tools.C("CFRelease", cfDataPtr); } catch (_) {}
       try { tools.C("CGImageRelease", cgPtr); } catch (_) {}
     }
   }
@@ -1636,7 +1691,7 @@
 
   function buildCachePath(videoPath, cols, rows, fps, paletteLen, dualBlend, portraitTag) {
     const baseName = String(videoPath).split("/").pop().replace(/[^A-Za-z0-9._-]/g, "_");
-    return discoverDir() + "/cache/v131_" + baseName + "_" + cols + "x" + rows + "_" + fps + "_" + paletteLen + "_" + (dualBlend ? "D" : "S") + "_" + portraitTag + ".json";
+    return discoverDir() + "/cache/v132_" + baseName + "_" + cols + "x" + rows + "_" + fps + "_" + paletteLen + "_" + (dualBlend ? "D" : "S") + "_" + portraitTag + ".json";
   }
 
   function runVideoAnalysis(videoPath, palette, hostView, autoPlayAfter, forceReanalyze) {
@@ -1743,12 +1798,19 @@
           const ms = Math.round((idx / fps) * 1000);
           let arr = null;
           try {
-            const cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
+            let cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
+            if (!cgImg) {
+              try {
+                gen.setRequestedTimeToleranceBefore_([200, 1000, 1, 0]);
+                gen.setRequestedTimeToleranceAfter_([200, 1000, 1, 0]);
+                cgImg = gen.copyCGImageAtTime_actualTime_error_([ms, 1000, 1, 0], null, null);
+              } catch (_) {}
+            }
             if (cgImg) arr = analyzeFrameCGImage(cgImg, cols, rows, palette, cfg.dualBlend, portraitTag);
             if (idx === 0) {
               const uniq = new Set();
               if (arr) { for (let u = 0; u < arr.length; u += 3) uniq.add(arr[u]); }
-              safeLog("frame 0 analyzed: ok=" + (!!arr) + " uniqueIcons=" + uniq.size + " palette=" + palette.length);
+              safeLog("frame 0 analyzed: cg=" + (typeof cgImg) + " ok=" + (!!arr) + " uniqueIcons=" + uniq.size + " palette=" + palette.length);
             }
           } catch (fe) {
             if (idx === 0) safeLog("frame 0 decode error:", fe);
