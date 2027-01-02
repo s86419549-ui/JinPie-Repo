@@ -33,8 +33,8 @@ jobs:
       - name: Validate JSON and JavaScript syntax
         run: |
           python3 -m json.tool my_source/source.json > /dev/null
-          python3 -m json.tool my_source/tweaks/JinPie/package.json > /dev/null
-          node --check my_source/tweaks/JinPie/tweak.js
+          for f in my_source/tweaks/*/package.json; do python3 -m json.tool "$f" > /dev/null; done
+          for f in my_source/tweaks/*/tweak.js; do node --check "$f"; done
 
       - name: Fetch official jinsb tools from 34306/jinsb
         run: |

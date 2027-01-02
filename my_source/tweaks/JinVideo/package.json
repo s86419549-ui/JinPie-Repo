@@ -1,0 +1,125 @@
+{
+  "id": "com.jinvideo.motion",
+  "name": "JinVideo",
+  "version": "1.0.0",
+  "author": "s86419549-ui",
+  "section": "Customization",
+  "description": "Set looping videos with audio on Home Screen wallpaper, Lock Screen wallpaper (independently), and iOS Keyboard (Emoji, Japanese Romaji, English(Japan) separately).",
+  "prefs": [
+    {
+      "key": "enabled",
+      "title": "Enable JinVideo",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "masterVolume",
+      "title": "Master volume",
+      "kind": "slider",
+      "default": 0.7,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05
+    },
+    {
+      "key": "homeEnabled",
+      "title": "Home Screen video wallpaper",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "homeVideo",
+      "title": "Home Screen video (filename / path / URL)",
+      "kind": "text",
+      "default": "home.mp4"
+    },
+    {
+      "key": "homeAudio",
+      "title": "Home Screen audio",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "lockEnabled",
+      "title": "Lock Screen video wallpaper",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "lockVideo",
+      "title": "Lock Screen video (filename / path / URL)",
+      "kind": "text",
+      "default": "lock.mp4"
+    },
+    {
+      "key": "lockAudio",
+      "title": "Lock Screen audio",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "kbEnabled",
+      "title": "Keyboard video overlay",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "kbMode",
+      "title": "Keyboard mode selection",
+      "kind": "choice",
+      "default": "Auto",
+      "options": [
+        "Auto",
+        "Romaji",
+        "English(Japan)",
+        "Emoji"
+      ]
+    },
+    {
+      "key": "kbRomajiVideo",
+      "title": "Keyboard video: 日本語ローマ字",
+      "kind": "text",
+      "default": "romaji.mp4"
+    },
+    {
+      "key": "kbEnglishVideo",
+      "title": "Keyboard video: English(Japan)",
+      "kind": "text",
+      "default": "english.mp4"
+    },
+    {
+      "key": "kbEmojiVideo",
+      "title": "Keyboard video: 絵文字 (Emoji)",
+      "kind": "text",
+      "default": "emoji.mp4"
+    },
+    {
+      "key": "kbAudio",
+      "title": "Keyboard audio",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "kbOpacity",
+      "title": "Keyboard video opacity",
+      "kind": "slider",
+      "default": 0.38,
+      "min": 0.15,
+      "max": 0.85,
+      "step": 0.05
+    },
+    {
+      "key": "kbHeightPct",
+      "title": "Keyboard fallback height (%)",
+      "kind": "slider",
+      "default": 34,
+      "min": 24,
+      "max": 48,
+      "step": 1
+    },
+    {
+      "kind": "note",
+      "title": "Put .mp4/.mov files in Files app -> On My iPhone -> jinsb -> JinVideo/ (folder is auto-created): home.mp4, lock.mp4, romaji.mp4, english.mp4, emoji.mp4. Full paths (/var/mobile/...) and direct https:// video URLs also work."
+    }
+  ]
+}

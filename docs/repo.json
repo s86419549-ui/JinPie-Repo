@@ -1,6 +1,6 @@
 {
  "name": "JinPie Source",
- "description": "AutoHotPie-style radial pie launcher for iOS 27 JinSB.",
+ "description": "JinPie radial launcher & JinVideo live wallpaper/keyboard video tweaks for iOS 27 JinSB.",
  "packages": [
   {
    "id": "com.jinpie.radial",
@@ -12,6 +12,16 @@
    "file": "packages/com.jinpie.radial-1.4.2.json",
    "sha256": "46fc75773286d3bbe9ae221f298d17723b403b208fa01239c5957c5096fa981a",
    "icon": "icons/com.jinpie.radial.png"
+  },
+  {
+   "id": "com.jinvideo.motion",
+   "name": "JinVideo",
+   "version": "1.0.0",
+   "author": "s86419549-ui",
+   "description": "Set looping videos with audio on Home Screen wallpaper, Lock Screen wallpaper (independently), and iOS Keyboard (Emoji, Japanese Romaji, English(Japan) separately).",
+   "section": "Customization",
+   "file": "packages/com.jinvideo.motion-1.0.0.json",
+   "sha256": "6772580d41e40bfcb8875fe719aa3988d52d2d0acd382b28f1343c638ea90f95"
   }
  ],
  "icon": "icon.png"
